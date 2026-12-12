@@ -46,6 +46,7 @@ type = "layers"
 layers = [
     "otter_dev.cli",
     "otter_dev.runner",
+    "otter_dev.scenarios",
     "otter_dev.actions",
     "otter_dev.components",
     "otter_dev.files | otter_dev.observe | otter_dev.values | otter_dev.signatures | otter_dev.runs",

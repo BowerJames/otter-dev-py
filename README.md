@@ -2,9 +2,9 @@
 
 Build an instance of your code from a config file, call methods on it, and record exactly what
 happened. otter-dev is a development tool for agreeing on interfaces and checking behaviour: a
-**component** file says how to build something, an **action** file says what to call on it, and
-`otter-dev run` builds the component once, applies the actions in order, and writes everything to
-one run file.
+**component** file says how to build something, an **action** file says what to call on it, a
+**scenario** file puts actions in a sequence, and `otter-dev run` builds the component once, applies
+the actions in order, and writes everything to one run file.
 
 Your project imports nothing from otter-dev. Any importable callable is a factory, and its ordinary
 type hints are the schema.
@@ -29,6 +29,7 @@ the front of Python's import path, so top-level modules of your project import w
 local/
 ├── components/   component files, any folders you like
 ├── actions/      action files
+├── scenarios/    scenario files
 └── runs/         run files, <uuid>.jsonl
 ```
 
@@ -76,14 +77,33 @@ args:                         # by name (a mapping) or in order (a list)
   names with a leading underscore are not.
 - Tags work in `args` too. A component there is built just before its action and closed after it.
 
+## Scenarios
+
+```yaml
+# local/scenarios/greet-twice.yaml
+actions:
+  - ask                         # an action file, named as after -a
+  - method: __call__            # or an action written here
+    args: {prompt: Hello again}
+```
+
+- A scenario file has exactly `actions`, a list of at least one. Running it is the same as giving
+  those actions with `-a`, in order: they are all loaded and checked before the run starts, and the
+  run file holds the actions, not the scenario's name.
+- It doesn't name a component, so one scenario can run against several:
+  `otter-dev run models:fast -s greet-twice`, then `otter-dev run models:slow -s greet-twice`.
+- An action's name is a plain string, without a tag. A path is relative to the scenario file.
+- Tags work in the `args` of an action written here, as in an action file.
+
 ## Running
 
 ```bash
-otter-dev run COMPONENT -a ACTION [-a ACTION ...] [--json] [--traceback]
+otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
 ```
 
-The component is built once and each action is called on it in order. What a call returns decides
-how it is observed:
+The component is built once and each action is called on it in order: the scenario's first, then
+those given with `-a`, wherever `-s` is on the command line. What a call returns decides how it is
+observed:
 
 - an awaitable is awaited;
 - an async or sync iterator is run to the end and closed, each item observed (a generator's return

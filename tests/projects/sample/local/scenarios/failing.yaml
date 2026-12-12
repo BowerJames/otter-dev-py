@@ -1,0 +1,5 @@
+actions:
+  - add-five
+  - method: fail
+    args: {message: boom}
+  - total

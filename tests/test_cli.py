@@ -72,6 +72,61 @@ def test_recording_can_be_turned_off(project: Path, otter: Otter, monkeypatch: p
     assert run_files(project) == []
 
 
+# --- Scenarios ----------------------------------------------------------------------------
+
+
+def test_a_scenario_runs_its_actions_in_order(project: Path, otter: Otter) -> None:
+    result = otter("run", "counter", "-s", "mixed")
+    assert result.code == 0, result.err
+    assert result.values == [15, 16, 17, "counted to 17", 17, 24]
+    markers = [line for line in result.err.splitlines() if line.startswith("[action")]
+    assert markers == [
+        "[action 1: add-five · add]",
+        "[action 2: count_to]",
+        "[action 3: ../actions/total.yaml · total]",
+        "[action 4: absorb]",
+    ]
+    assert closed() == ["absorbed", "counter"]
+
+
+def test_a_scenario_is_recorded_as_its_actions(project: Path, otter: Otter) -> None:
+    assert otter("run", "counter", "-s", "add-twice").code == 0
+    recorded = only_run(project)
+    assert [line["kind"] for line in recorded] == ["run", "component", "action", "action", "start", "result", "start", "result", "end"]
+    assert recorded[2:4] == [
+        {"kind": "action", "action": 1, "method": "add", "args": {"n": 5}},
+        {"kind": "action", "action": 2, "method": "add", "args": {"n": 1}},
+    ]
+    assert "add-twice" not in run_files(project)[0].read_text()
+
+
+def test_a_scenario_runs_against_any_component_that_fits(project: Path, otter: Otter) -> None:
+    assert otter("run", "counter", "-s", "add-twice").values == [15, 16]
+    assert otter("run", "async-counter", "-s", "add-twice").values == [8, 9]
+
+
+@pytest.mark.parametrize("options", [["-s", "add-twice", "-a", "total"], ["-a", "total", "--scenario", "add-twice"]])
+def test_a_scenario_comes_before_other_actions(project: Path, otter: Otter, options: list[str]) -> None:
+    result = otter("run", "counter", *options)
+    assert result.values == [15, 16, 16]
+    assert "[action 3: total · total]" in result.err
+
+
+def test_a_scenario_stops_when_an_action_raises(project: Path, otter: Otter) -> None:
+    result = otter("run", "counter", "-s", "failing", "-a", "total")
+    assert result.code == 1 and result.values == [15]
+    assert "error in action 2: ValueError: boom" in result.err
+
+
+def test_paths_in_a_scenario_are_relative_to_it(project: Path, otter: Otter, tmp_path: Path) -> None:
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    (folder / "act.yaml").write_text("method: add\nargs: {n: 2}\n")
+    (folder / "c.yaml").write_text("component: sample_things:Counter\nconfig: {start: 3}\n")
+    (folder / "s.yaml").write_text("actions: [./act.yaml, {method: absorb, args: {other: !ref ./c.yaml}}]\n")
+    assert otter("run", "counter", "-s", str(folder / "s.yaml")).values == [12, 15]
+
+
 # --- Components ---------------------------------------------------------------------------
 
 
@@ -137,6 +192,15 @@ def test_values_given_directly_are_never_refused(project: Path, otter: Otter, mo
         (["run", "broken:loop-a", "-a", "total"], "cycle"),
         (["run", "client", "-a", "describe"], "environment variable SAMPLE_BASE_URL is not set"),
         (["run", "counter", "-a", "private"], "'_secret' is private"),
+        (["run", "counter", "-s", "nope"], "no scenario 'nope'"),
+        (["run", "counter", "-s", "broken:tagged"], "tagged.yaml, action 2: name an action without a tag: add-five"),
+        (["run", "counter", "-s", "broken:empty"], "`actions` must be a list of at least one action"),
+        (["run", "counter", "-s", "broken:with-component"], "unknown keys component; a scenario has only `actions`"),
+        (["run", "counter", "-s", "broken:unknown-action"], "unknown-action.yaml, action 2: no action 'nope'"),
+        (["run", "counter", "-s", "broken:private-action"], "private-action.yaml, action 2: local/actions/private.yaml: '_secret' is private"),
+        (["run", "counter", "-s", "broken:unknown-key"], "unknown-key.yaml, action 2: unknown keys 1; an action has"),
+        (["run", "counter", "-s", "broken:number"], "number.yaml, action 2: write an action's name, or a mapping"),
+        (["run", "counter", "-s", "broken:unset-env"], "unset-env.yaml, action 1 (args.n): environment variable SAMPLE_NAME is not set"),
     ],
 )
 def test_invalid_inputs_exit_2_before_anything_is_recorded(project: Path, otter: Otter, argv: list[str], message: str) -> None:
@@ -158,6 +222,7 @@ def test_validation_errors_never_show_the_value(project: Path, otter: Otter, tmp
     [
         (["run", "broken:wrong-type", "-a", "totals"], "left: Input should be an instance of Counter"),
         (["run", "counter", "-a", "no-such-method"], "Counter has no 'launch'; it has methods absorb, add"),
+        (["run", "counter", "-s", "broken:no-such-method"], "no-such-method.yaml, action 2: Counter has no 'launch'"),
     ],
 )
 def test_inputs_that_do_not_fit_what_was_built_are_recorded_then_exit_2(project: Path, otter: Otter, argv: list[str], message: str) -> None:
@@ -172,6 +237,7 @@ def test_inputs_that_do_not_fit_what_was_built_are_recorded_then_exit_2(project:
 
 def test_command_line_mistakes_exit_2(project: Path, otter: Otter) -> None:
     assert otter("run", "counter", "--bogus").code == 2
+    assert otter("run", "counter", "-s", "mixed", "-s", "add-twice").code == 2  # one scenario a run
     assert otter("runs", "clean").code == 2  # no selection
 
 

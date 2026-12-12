@@ -1,4 +1,4 @@
-"""Reading component and action files, and the tags in them.
+"""Reading component, action and scenario files, and the tags in them.
 
 A file is YAML, JSON or TOML, chosen by its suffix. Four tags mark values that aren't plain data:
 

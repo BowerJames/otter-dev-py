@@ -36,7 +36,7 @@ from otter_dev.files import locate, read_file
 from otter_dev.settings import display_path
 from otter_dev.signatures import Signature, signature_of
 
-__all__ = ["Action", "Call", "check", "invoke", "load_action", "prepare", "public_methods", "to_record"]
+__all__ = ["Action", "Call", "check", "invoke", "load_action", "parse_action", "prepare", "public_methods", "to_record"]
 
 _PART = re.compile(r"^[A-Za-z_]\w*$")
 
@@ -48,13 +48,19 @@ class Action:
     method: str
     args: dict[str, object] | list[object]
     origin: str
+    name: str | None
+    """What named its file (a reference or path, as given); None if written in a scenario."""
 
 
-def load_action(target: str, *, actions: Path, components: Path, cwd: Path) -> Action:
-    """The action `target` names: a reference below `actions` or a path (from `cwd`)."""
-    path = locate(target, folder=actions, relative_to=cwd, what="action")
-    data = read_file(path)
-    origin = str(display_path(path))
+def load_action(target: str, *, actions: Path, components: Path, relative_to: Path) -> Action:
+    """The action `target` names: a reference below `actions` or a path (from `relative_to`)."""
+    path = locate(target, folder=actions, relative_to=relative_to, what="action")
+    return parse_action(read_file(path), name=target, origin=str(display_path(path)), here=path.parent, components=components)
+
+
+def parse_action(data: dict[str, object], *, name: str | None, origin: str, here: Path, components: Path) -> Action:
+    """The action written as `data`, with its tags followed. Paths in `!ref` are relative to
+    `here`; `origin` says where it is written, for error messages."""
     if unknown := sorted(set(data) - {"method", "args"}):
         raise InvalidInput(f"{origin}: unknown keys {', '.join(unknown)}; an action has `method` and `args`")
     method = data.get("method")
@@ -68,9 +74,9 @@ def load_action(target: str, *, actions: Path, components: Path, cwd: Path) -> A
         args = {}
     if not isinstance(args, dict | list):
         raise InvalidInput(f"{origin}: `args` must be a mapping (by name) or a list (in order)")
-    resolved = resolve(args, origin=origin, here=path.parent, components=components, where="args")
+    resolved = resolve(args, origin=origin, here=here, components=components, where="args")
     assert isinstance(resolved, dict | list)
-    return Action(method=method, args=resolved, origin=origin)
+    return Action(method=method, args=resolved, origin=origin, name=name)
 
 
 def check(action: Action) -> None:

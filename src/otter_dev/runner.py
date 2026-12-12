@@ -1,6 +1,7 @@
 """A run: build a component once, apply actions to it in order, and record what happens.
 
-1. Load the component and every action, following every tag (otter_dev.files, .components).
+1. Load the component and every action, a scenario's first, following every tag (otter_dev.files,
+   .components, .scenarios).
 2. Check: import every factory, match configs to parameters, validate arguments without
    components. Mistakes stop here (InvalidInput), before anything is recorded.
 3. Record the starting conditions: the run, the component and the actions, written out in full.
@@ -41,6 +42,7 @@ from otter_dev.records import (
     Status,
 )
 from otter_dev.runs import RunFile
+from otter_dev.scenarios import load_scenario
 from otter_dev.settings import Root
 from otter_dev.values import to_json
 
@@ -62,12 +64,18 @@ class Outcome:
     path: Path | None
 
 
-def plan(component: str, actions: Sequence[str], *, root: Root, cwd: Path) -> Plan:
-    """Steps 1 and 2: load and check everything. Raises InvalidInput, or ProjectRaised if importing
-    a factory's module raised."""
+def plan(component: str, actions: Sequence[str], *, scenario: str | None = None, root: Root, cwd: Path) -> Plan:
+    """Steps 1 and 2: load and check everything. The scenario's actions come before `actions`.
+    Raises InvalidInput, or ProjectRaised if importing a factory's module raised."""
     node = load_component(component, components=root.components, cwd=cwd)
-    loaded = [
-        actions_module.load_action(each, actions=root.actions, components=root.components, cwd=cwd) for each in actions
+    loaded: list[actions_module.Action] = []
+    if scenario is not None:
+        loaded += load_scenario(
+            scenario, scenarios=root.scenarios, actions=root.actions, components=root.components, cwd=cwd
+        )
+    loaded += [
+        actions_module.load_action(each, actions=root.actions, components=root.components, relative_to=cwd)
+        for each in actions
     ]
     check(node)
     for action in loaded:

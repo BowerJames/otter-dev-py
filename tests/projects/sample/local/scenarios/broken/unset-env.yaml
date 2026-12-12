@@ -1,0 +1,3 @@
+actions:
+  - method: add
+    args: {n: !env SAMPLE_NAME}

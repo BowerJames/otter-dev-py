@@ -1,6 +1,6 @@
 """The `otter-dev` command.
 
-    otter-dev run COMPONENT -a ACTION [-a ACTION ...] [--json] [--traceback]
+    otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
     otter-dev root
     otter-dev runs list [--component TEXT] [--status STATUS] [--last N]
     otter-dev runs clean (--older-than AGE | --keep N | --status STATUS | --all) [--dry-run] [-y]
@@ -54,6 +54,7 @@ def run(
     component: str,
     /,
     *,
+    scenario: Annotated[str | None, cyclopts.Parameter(name=["--scenario", "-s"])] = None,
     action: Annotated[list[str] | None, cyclopts.Parameter(name=["--action", "-a"])] = None,
     as_json: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
     show_traceback: Annotated[bool, cyclopts.Parameter(name="--traceback")] = False,
@@ -64,6 +65,9 @@ def run(
     ----------
     component
         A reference (a:b:c, a file in the root's components/ folder) or a path to a component file.
+    scenario
+        A sequence of actions in one file: a reference (in the root's scenarios/ folder) or a path.
+        Its actions come before any given with -a.
     action
         An action: a reference (in the root's actions/ folder) or a path. Repeat for a sequence.
     as_json
@@ -76,7 +80,7 @@ def run(
     project = str(project_root(cwd))
     if project not in sys.path:
         sys.path.insert(0, project)
-    checked = runner.plan(component, action or [], root=root, cwd=cwd)
+    checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
     runs = root.runs if recording(cwd, os.environ) else None
 
     def echo(line: BaseModel) -> None:
@@ -88,7 +92,7 @@ def run(
             print(json.dumps(value, ensure_ascii=False) if text is None else text, flush=True)
 
     def on_action(number: int, given: Action) -> None:
-        _note(f"[action {number}: {action[number - 1] if action else ''} · {given.method}]")
+        _note(f"[action {number}: {f'{given.name} · ' if given.name else ''}{given.method}]")
 
     started: list[Path] = []
 

@@ -1,0 +1,7 @@
+actions:
+  - add-five
+  - method: count_to
+    args: [2]
+  - ../actions/total.yaml
+  - method: absorb
+    args: {other: !component {component: sample_things:Counter, config: {start: 7, name: absorbed}}}

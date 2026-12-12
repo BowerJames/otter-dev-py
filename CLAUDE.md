@@ -1,7 +1,7 @@
 # otter-dev
 
 A general development tool: build an instance of a project's code from a component file, call
-methods on it from action files, and record what happens in one run file. README.md is the
+methods on it from action and scenario files, and record what happens in one run file. README.md is the
 interface (commands, file formats, exit codes, run-file lines); keep it in step with the code.
 
 ## Commands
@@ -32,6 +32,9 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
   arguments that contain components are checked against the real instances when they are built.
 - **Run files describe themselves.** Starting conditions hold resolved configs, never file names;
   `!env` is recorded as its value, `!secret` as `{"!secret": NAME}`. Never write a secret value.
+- **A scenario is a list of actions, nothing more.** It names no component, so it runs against any
+  that fits, and the run file holds its actions, not its name. No assertions, variables, conditions
+  or loops: that is what Python is for.
 - **Tags are otter-dev's business only.** They are resolved before the project is called and
   impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
   recorded).
@@ -43,6 +46,7 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
 src/otter_dev/
 ├── cli.py          the commands and exit codes (Cyclopts)
 ├── runner.py       a run: plan (load + check), then record, build, apply actions, close
+├── scenarios.py    scenario files: a sequence of actions, expanded when loaded
 ├── actions.py      action files; matching a method and its arguments to the built instance
 ├── components.py   component files, tags, importing factories, checking, building bottom-up
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
@@ -54,13 +58,13 @@ src/otter_dev/
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml
 └── errors.py       InvalidInput, ProjectRaised
 tests/
-├── projects/sample/   a plain project (no otter-dev imports) with components and actions
+├── projects/sample/   a plain project (no otter-dev imports) with components, actions and scenarios
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_runs.py       runs list and clean
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
-import-linter enforces the layers (pyproject.toml): cli → runner → actions → components →
+import-linter enforces the layers (pyproject.toml): cli → runner → scenarios → actions → components →
 files | observe | values | signatures | runs → records | settings → errors. Modules in one layer
 must not import each other.
 
