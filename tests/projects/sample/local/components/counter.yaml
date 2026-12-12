@@ -1,0 +1,3 @@
+component: sample_things:Counter
+config:
+  start: 10

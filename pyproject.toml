@@ -1,0 +1,54 @@
+[project]
+name = "otter-dev"
+version = "0.1.0"
+description = "Build components from config files, act on them, and record what happens."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "cyclopts>=5.7",
+    "pydantic>=2.11",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+otter-dev = "otter_dev.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.8.12,<0.9.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "types-pyyaml>=6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+exclude = ["^tests/projects/"]
+warn_unreachable = true
+
+[tool.importlinter]
+root_packages = ["otter_dev"]
+
+[[tool.importlinter.contracts]]
+name = "Layers: each module imports only the layers below it"
+type = "layers"
+layers = [
+    "otter_dev.cli",
+    "otter_dev.runner",
+    "otter_dev.actions",
+    "otter_dev.components",
+    "otter_dev.files | otter_dev.observe | otter_dev.values | otter_dev.signatures | otter_dev.runs",
+    "otter_dev.records | otter_dev.settings",
+    "otter_dev.errors",
+]

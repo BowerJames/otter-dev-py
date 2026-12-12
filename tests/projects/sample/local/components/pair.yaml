@@ -1,0 +1,6 @@
+component: sample_things:Pair
+config:
+  left: !ref counter
+  right: !component
+    component: sample_things:Counter
+    config: {start: 100, name: right}

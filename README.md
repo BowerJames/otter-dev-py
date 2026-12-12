@@ -1,0 +1,140 @@
+# otter-dev
+
+Build an instance of your code from a config file, call methods on it, and record exactly what
+happened. otter-dev is a development tool for agreeing on interfaces and checking behaviour: a
+**component** file says how to build something, an **action** file says what to call on it, and
+`otter-dev run` builds the component once, applies the actions in order, and writes everything to
+one run file.
+
+Your project imports nothing from otter-dev. Any importable callable is a factory, and its ordinary
+type hints are the schema.
+
+## Set up
+
+Install it into your project's environment (`uv add --dev otter-dev`, or a path dependency), then
+tell it where your working files live, in `pyproject.toml`:
+
+```toml
+[tool.otter-dev]
+root = "local"      # relative to this file; keep it out of git
+record = true       # record every run (off by default)
+```
+
+`OTTER_DEV_ROOT` and `OTTER_DEV_RECORD` (1/true/yes/on or 0/false/no/off) override these for one
+command. otter-dev uses the nearest `pyproject.toml` above the working directory that has a
+`[tool.otter-dev]` table; without a root it refuses to run. The folder holding that file is put at
+the front of Python's import path, so top-level modules of your project import without packaging.
+
+```
+local/
+├── components/   component files, any folders you like
+├── actions/      action files
+└── runs/         run files, <uuid>.jsonl
+```
+
+## Components
+
+```yaml
+# local/components/models/fast.yaml
+component: mypackage.models:Model          # module:attribute; dotted attributes work (Cls.create)
+config:                                    # the callable's arguments, by name
+  name: fast
+  temperature: 0.2
+  client: !ref clients:default             # another component file
+  cache: !component                        # or a component written here
+    component: mypackage.cache:MemoryCache
+    config: {size: 100}
+  region: !env REGION                      # an environment variable (recorded as its value)
+  api_key: !secret API_KEY                 # a secret one (recorded as its name only)
+```
+
+- A component file has exactly `component` and `config`. Files may be YAML, JSON or TOML; in JSON
+  and TOML a tag is a one-key mapping, e.g. `{"!ref": "clients:default"}`.
+- A reference `a:b:c` is the file `<root>/components/a/b/c.<yaml|yml|json|toml>`. Anything with a
+  `/` or a file suffix is a path instead, relative to the file it's written in (or, on the command
+  line, to the working directory).
+- `config` is checked against the callable's parameters and type hints with pydantic: unknown and
+  missing names, and every value. Parameters whose type can't be checked at runtime (a Protocol
+  that isn't `@runtime_checkable`, an unresolvable annotation) accept anything.
+- Each `!ref` and `!component` builds a fresh instance. A factory may be async.
+- A value typed `SecretStr` must come from `!secret`, so a pasted key never reaches a run file.
+- Environment variables come from the process as it is; otter-dev loads no `.env` file.
+
+## Actions
+
+```yaml
+# local/actions/ask.yaml
+method: __call__              # a public method; __call__ calls the instance itself
+args:                         # by name (a mapping) or in order (a list)
+  prompt: Hello
+```
+
+- `method` may be a dotted path (`tools.call`); every part must be public. Dunders are allowed,
+  names with a leading underscore are not.
+- Tags work in `args` too. A component there is built just before its action and closed after it.
+
+## Running
+
+```bash
+otter-dev run COMPONENT -a ACTION [-a ACTION ...] [--json] [--traceback]
+```
+
+The component is built once and each action is called on it in order. What a call returns decides
+how it is observed:
+
+- an awaitable is awaited;
+- an async or sync iterator is run to the end and closed, each item observed (a generator's return
+  value is its result);
+- anything else is the result.
+
+stdout gets each item and each result that isn't null as one JSON line (`--json`: every run-file
+line instead). stderr gets `[action n: ...]` markers, `[run: path]` when recording starts and
+`[run ok|error|interrupted: path]` when it ends. Behaviour over time is observed by repeating
+actions on the same instance (`-a step -a step -a step`).
+
+At the end the instance is closed: `aclose()` or `close()`, if it has one.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | the run completed |
+| 1 | your code raised: building, in an action, or closing (`error in action 2: ValueError: ...`) |
+| 2 | invalid input: a file, reference, value, setting or argument (`error: ...`); values are never echoed |
+| 3 | otter-dev itself crashed (a bug in otter-dev; the traceback is printed) |
+| 130 | interrupted |
+
+An exception from your code is an observation, not a crash: it is recorded with its type, message
+and traceback, and the run stops. `--traceback` prints the traceback too.
+
+## Run files
+
+`<root>/runs/<uuid>.jsonl`, one JSON object per line, flushed as written. The starting conditions
+come first and hold configs, never file names, so a run file describes its run on its own:
+
+| `kind` | Fields |
+|---|---|
+| `run` | `id`, `started_at` |
+| `component` | `component`, `config` (nested components inline as `{"!component": ...}`) |
+| `action` | `action`, `method`, `args` (one per action) |
+| `start` | `action`, `at` |
+| `item` | `action`, `at`, `value`, `repr` (zero or more) |
+| `result` | `action`, `value`, `repr`, `items`, `duration_seconds` |
+| `error` | `during` (build, action or close), `action`, `type`, `message`, `traceback`, `duration_seconds` |
+| `end` | `status` (ok, error or interrupted), `error`, `ended_at` |
+
+Values are written as JSON through pydantic (models, dataclasses, enums, dates, paths, ...); a
+value with no JSON form has `value: null` and its `repr`. Explore with jq, e.g.
+`jq -c 'select(.kind == "item").value' local/runs/<uuid>.jsonl`.
+
+## Managing runs
+
+```bash
+otter-dev runs list [--component TEXT] [--status ok|error|interrupted|running] [--last N]
+otter-dev runs clean (--older-than 7d | --keep N | --status S | --all) [--component TEXT] [--dry-run] [-y]
+otter-dev root      # the root folder (stdout) and the setting that chose it (stderr)
+```
+
+`clean` needs a selection, touches only verifiable run files, and keeps a run without an end that
+started under an hour ago, in case it is still going. At a terminal it asks before removing; without
+one it refuses unless `-y` is given.

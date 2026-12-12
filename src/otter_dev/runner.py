@@ -1,0 +1,228 @@
+"""A run: build a component once, apply actions to it in order, and record what happens.
+
+1. Load the component and every action, following every tag (otter_dev.files, .components).
+2. Check: import every factory, match configs to parameters, validate arguments without
+   components. Mistakes stop here (InvalidInput), before anything is recorded.
+3. Record the starting conditions: the run, the component and the actions, written out in full.
+4. Build the component, bottom-up. Match every action to the built instance.
+5. Apply the actions in order, observing what each call returns (otter_dev.observe). Components
+   in an action's arguments are built just before it and closed after it.
+6. Close the instance, whatever happened.
+
+The project's exceptions are observations: recorded, and the run stops with status error. An
+input that turns out not to fit (a built instance of the wrong type, an action the instance
+doesn't have) is recorded too, then raised as InvalidInput.
+"""
+
+import asyncio
+import time
+import traceback
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, JsonValue
+
+from otter_dev import actions as actions_module
+from otter_dev.components import ComponentNode, build, check, close, close_all, load_component, to_record
+from otter_dev.errors import InvalidInput, ProjectRaised, qualified_name
+from otter_dev.observe import observe
+from otter_dev.records import (
+    ActionRecord,
+    ActionResult,
+    ActionStarted,
+    ComponentRecord,
+    Failure,
+    Item,
+    RunEnded,
+    RunStarted,
+    Status,
+)
+from otter_dev.runs import RunFile
+from otter_dev.settings import Root
+from otter_dev.values import to_json
+
+__all__ = ["Outcome", "Plan", "plan", "run"]
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A loaded and checked run: the component and the actions, nothing built yet."""
+
+    component: ComponentNode
+    actions: list[actions_module.Action]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: Status
+    failure: Failure | None
+    path: Path | None
+
+
+def plan(component: str, actions: Sequence[str], *, root: Root, cwd: Path) -> Plan:
+    """Steps 1 and 2: load and check everything. Raises InvalidInput, or ProjectRaised if importing
+    a factory's module raised."""
+    node = load_component(component, components=root.components, cwd=cwd)
+    loaded = [
+        actions_module.load_action(each, actions=root.actions, components=root.components, cwd=cwd) for each in actions
+    ]
+    check(node)
+    for action in loaded:
+        actions_module.check(action)
+    return Plan(component=node, actions=loaded)
+
+
+async def run(
+    checked: Plan,
+    *,
+    runs: Path | None,
+    echo: Callable[[BaseModel], None],
+    on_value: Callable[[JsonValue, str | None], None],
+    on_action: Callable[[int, actions_module.Action], None],
+    on_start: Callable[[Path], None],
+) -> Outcome:
+    """Steps 3 to 6. `runs` is the folder to record in (None: not recorded). `echo` receives every
+    line, `on_value` each item and each result that isn't None, `on_action` each action as it
+    starts, and `on_start` the run file's path once it exists."""
+    file = RunFile(runs, echo)
+    status: Status = "ok"
+    message: str | None = None
+    failure: Failure | None = None
+
+    def fail(found: Failure) -> None:
+        nonlocal status, message, failure
+        file.write(found)
+        status, message = "error", f"{found.type}: {found.message}"
+        failure = failure or found
+
+    try:
+        file.write(RunStarted(id=file.id, started_at=datetime.now(UTC)))
+        if file.path is not None:
+            on_start(file.path)
+        record = to_record(checked.component)
+        file.write(ComponentRecord(component=checked.component.target, config=_object(record["config"])))
+        for number, action in enumerate(checked.actions, start=1):
+            written = actions_module.to_record(action)
+            args = written["args"]
+            assert isinstance(args, dict | list)
+            file.write(ActionRecord(action=number, method=action.method, args=args))
+
+        started = time.perf_counter()
+        try:
+            instance = await build(checked.component)
+        except (ProjectRaised, InvalidInput) as exc:
+            fail(_failure("build", None, exc, started))
+            if isinstance(exc, InvalidInput):
+                raise
+            return Outcome(status=status, failure=failure, path=file.path)
+
+        try:
+            calls = []
+            for number, action in enumerate(checked.actions, start=1):
+                started = time.perf_counter()
+                try:
+                    calls.append(actions_module.prepare(instance, action))
+                except (ProjectRaised, InvalidInput) as exc:
+                    fail(_failure("action", number, exc, started))
+                    if isinstance(exc, InvalidInput):
+                        raise
+                    return Outcome(status=status, failure=failure, path=file.path)
+            for number, call in enumerate(calls, start=1):
+                on_action(number, call.action)
+                found = await _apply(number, call, file.write, on_value)
+                if found is not None:
+                    fail(found)
+                    if found.type == qualified_name(InvalidInput):
+                        raise InvalidInput(found.message)
+                    break
+        finally:
+            started = time.perf_counter()
+            try:
+                await close(instance)
+            except ProjectRaised as exc:
+                fail(_failure("close", None, exc, started))
+        return Outcome(status=status, failure=failure, path=file.path)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        status, message = "interrupted", None
+        raise
+    except InvalidInput as exc:
+        status, message = "error", str(exc)
+        raise
+    except BaseException as exc:
+        status, message = "error", f"otter-dev crashed: {qualified_name(type(exc))}: {exc}"
+        raise
+    finally:
+        file.write(RunEnded(status=status, error=message, ended_at=datetime.now(UTC)))
+        file.close()
+
+
+async def _apply(
+    number: int,
+    call: actions_module.Call,
+    write: Callable[[BaseModel], None],
+    on_value: Callable[[JsonValue, str | None], None],
+) -> Failure | None:
+    """Apply one action and record what it does. Returns its failure, if it failed."""
+    write(ActionStarted(action=number, at=datetime.now(UTC)))
+    started = time.perf_counter()
+    items = 0
+
+    def on_item(item: object) -> None:
+        nonlocal items
+        items += 1
+        value, text = to_json(item)
+        write(Item(action=number, at=datetime.now(UTC), value=value, repr=text))
+        on_value(value, text)
+
+    instances: list[object] = []
+    try:
+        returned, instances = await actions_module.invoke(call)
+        result = await observe(returned, on_item)
+    except (ProjectRaised, InvalidInput) as exc:
+        await close_all(instances)
+        return _failure("action", number, exc, started)
+    except BaseException:
+        await close_all(instances)
+        raise
+    for instance in reversed(instances):
+        try:
+            await close(instance)
+        except ProjectRaised as exc:
+            return _failure("close", number, exc, started)
+    value, text = to_json(result)
+    write(ActionResult(action=number, value=value, repr=text, items=items, duration_seconds=_since(started)))
+    if result is not None:
+        on_value(value, text)
+    return None
+
+
+def _failure(during: Literal["build", "action", "close"], action: int | None, exc: ProjectRaised | InvalidInput, started: float) -> Failure:
+    if isinstance(exc, InvalidInput):
+        return Failure(
+            during=during,
+            action=action,
+            type=qualified_name(InvalidInput),
+            message=str(exc),
+            duration_seconds=_since(started),
+        )
+    error = exc.error
+    return Failure(
+        during=during,
+        action=action,
+        type=qualified_name(type(error)),
+        message=str(error),
+        traceback="".join(traceback.format_exception(error)),
+        duration_seconds=_since(started),
+    )
+
+
+def _since(started: float) -> float:
+    return round(time.perf_counter() - started, 6)
+
+
+def _object(value: JsonValue) -> dict[str, JsonValue]:
+    assert isinstance(value, dict)
+    return value

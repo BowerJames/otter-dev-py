@@ -1,0 +1,4 @@
+component = "sample_things:chorus"
+
+[[config.speakers]]
+"!ref" = "greeter"

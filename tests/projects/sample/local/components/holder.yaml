@@ -1,0 +1,3 @@
+component: sample_things:Holder
+config:
+  counter: !ref ./counter.yaml

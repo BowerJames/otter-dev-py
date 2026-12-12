@@ -1,0 +1,2 @@
+component: sample_things:Counter
+config: {start: lots}

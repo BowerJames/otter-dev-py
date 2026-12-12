@@ -1,0 +1,2 @@
+method: counter.add
+args: {n: 1}

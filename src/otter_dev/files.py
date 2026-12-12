@@ -1,0 +1,198 @@
+"""Reading component and action files, and the tags in them.
+
+A file is YAML, JSON or TOML, chosen by its suffix. Four tags mark values that aren't plain data:
+
+    !ref a:b:c                        a component in a file: a reference below the root, or a path
+    !component {component, config}    a component written here
+    !env NAME                         the value of an environment variable
+    !secret NAME                      the value of an environment variable that is never recorded
+
+In YAML they are tags; in every format (and in run files) a tag can also be written as a one-key
+mapping, `{"!ref": "a:b:c"}`. Reading gives plain data with a `Ref`, `Inline`, `Env` or `Secret`
+where each tag was.
+
+A reference `a:b:c` is the file `<folder>/a/b/c.<suffix>`. A value with a `/` or a config suffix is
+a path instead: relative to the file it is written in, or (on the command line) to the working
+directory.
+"""
+
+import json
+import re
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from otter_dev.errors import InvalidInput
+
+__all__ = [
+    "SUFFIXES",
+    "TAGS",
+    "Env",
+    "Inline",
+    "Ref",
+    "Secret",
+    "is_path",
+    "locate",
+    "read_file",
+]
+
+
+@dataclass(frozen=True)
+class Ref:
+    """`!ref`: a component in a file."""
+
+    target: str
+
+
+@dataclass(frozen=True)
+class Inline:
+    """`!component`: a component written here (a mapping with `component` and `config`)."""
+
+    value: dict[str, object]
+
+
+@dataclass(frozen=True)
+class Env:
+    """`!env`: an environment variable's value, recorded."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class Secret:
+    """`!secret`: an environment variable's value, never recorded."""
+
+    name: str
+
+
+TAGS = ("!ref", "!component", "!env", "!secret")
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _tag(tag: str, value: object, where: str) -> object:
+    """The tag `tag` on `value`, checked."""
+    if tag == "!component":
+        if not isinstance(value, dict):
+            raise InvalidInput(f"{where}: !component takes a mapping with `component` and `config`; to name a file use !ref")
+        return Inline({str(key): item for key, item in value.items()})
+    if not isinstance(value, str):
+        raise InvalidInput(f"{where}: {tag} takes a name, not {type(value).__name__}")
+    if not value.strip():
+        raise InvalidInput(f"{where}: {tag} needs a name")
+    if tag == "!ref":
+        return Ref(value.strip())
+    if not _NAME.fullmatch(value.strip()):
+        raise InvalidInput(f"{where}: {tag} {value!r} is not an environment variable name")
+    return Env(value.strip()) if tag == "!env" else Secret(value.strip())
+
+
+class _Loader(yaml.SafeLoader):
+    """yaml.safe_load, plus otter-dev's tags."""
+
+
+def _constructor(tag: str) -> Callable[[yaml.SafeLoader, yaml.Node], object]:
+    def construct(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+        where = f"line {node.start_mark.line + 1}"
+        if isinstance(node, yaml.ScalarNode):
+            return _tag(tag, loader.construct_scalar(node), where)
+        if isinstance(node, yaml.MappingNode):
+            return _tag(tag, loader.construct_mapping(node, deep=True), where)
+        assert isinstance(node, yaml.SequenceNode)
+        return _tag(tag, loader.construct_sequence(node, deep=True), where)
+
+    return construct
+
+
+for _name in TAGS:
+    _Loader.add_constructor(_name, _constructor(_name))
+
+
+def _yaml(text: str) -> object:
+    return yaml.load(text, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+
+
+_PARSERS: dict[str, Callable[[str], object]] = {".yaml": _yaml, ".yml": _yaml, ".json": json.loads, ".toml": tomllib.loads}
+SUFFIXES: tuple[str, ...] = tuple(_PARSERS)
+
+
+def _mapping_tags(value: object, where: str) -> object:
+    """`value` with every one-key mapping `{"!tag": x}` read as that tag."""
+    if isinstance(value, dict):
+        if len(value) == 1 and (key := next(iter(value))) in TAGS:
+            return _tag(key, _mapping_tags(value[key], where), where)
+        return {key: _mapping_tags(item, where) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mapping_tags(item, where) for item in value]
+    if isinstance(value, Inline):
+        return Inline({key: _mapping_tags(item, where) for key, item in value.value.items()})
+    return value
+
+
+def read_file(path: Path) -> dict[str, object]:
+    """The mapping in the file at `path`, with tags read."""
+    parser = _PARSERS.get(path.suffix.lower())
+    if parser is None:
+        raise InvalidInput(f"{path}: unsupported format {path.suffix!r}; use one of {', '.join(SUFFIXES)}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise InvalidInput(f"{path}: no such file") from exc
+    except OSError as exc:
+        raise InvalidInput(f"{path}: cannot read it: {exc.strerror}") from exc
+    try:
+        data = _mapping_tags(parser(text), str(path))
+    except InvalidInput as exc:
+        raise InvalidInput(f"{path}: {exc}") from exc
+    except (yaml.YAMLError, tomllib.TOMLDecodeError, json.JSONDecodeError) as exc:
+        raise InvalidInput(f"{path}: invalid syntax: {exc}") from exc
+    if not isinstance(data, dict):
+        raise InvalidInput(f"{path}: the top level must be a mapping, not {type(data).__name__}")
+    return {str(key): value for key, value in data.items()}
+
+
+# --- References ----------------------------------------------------------------------------
+
+_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
+def is_path(target: str) -> bool:
+    """Whether `target` is a path rather than a reference: it has a `/` or ends in a config suffix."""
+    return "/" in target or "\\" in target or Path(target).suffix.lower() in SUFFIXES
+
+
+def locate(target: str, *, folder: Path, relative_to: Path, what: str) -> Path:
+    """The file `target` names: a path (resolved against `relative_to`), or a reference `a:b:c`,
+    the file `<folder>/a/b/c.<suffix>` for exactly one supported suffix."""
+    if is_path(target):
+        return (relative_to / Path(target).expanduser()).resolve()
+    parts = target.split(":")
+    if not all(_PART.fullmatch(part) and part not in {".", ".."} for part in parts):
+        raise InvalidInput(f"{what} reference {target!r} is not valid: write it as folder:folder:file")
+    stem = folder.joinpath(*parts)
+    found = [stem.with_name(stem.name + suffix) for suffix in SUFFIXES]
+    found = [path for path in found if path.is_file()]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise InvalidInput(f"{what} {target!r} is ambiguous: {', '.join(str(path) for path in found)}; keep only one")
+    raise InvalidInput(f"no {what} {target!r}: {stem}.yaml does not exist ({_nearby(stem, folder)})")
+
+
+def _nearby(stem: Path, folder: Path) -> str:
+    """What is in the folder a reference pointed into, as references, to help fix a typo."""
+    directory = stem.parent
+    if not directory.is_dir():
+        return f"no folder {directory}"
+    prefix = ":".join(directory.relative_to(folder).parts)
+
+    def name(entry: str) -> str:
+        return f"{prefix}:{entry}" if prefix else entry
+
+    names = sorted(
+        {name(path.stem) for path in directory.iterdir() if path.is_file() and path.suffix.lower() in SUFFIXES}
+        | {name(f"{path.name}:...") for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")}
+    )
+    return f"there: {', '.join(names)}" if names else f"{directory} is empty"
