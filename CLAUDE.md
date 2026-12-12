@@ -32,6 +32,8 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
   arguments that contain components are checked against the real instances when they are built.
 - **Run files describe themselves.** Starting conditions hold resolved configs, never file names;
   `!env` is recorded as its value, `!secret` as `{"!secret": NAME}`. Never write a secret value.
+  `rerun` depends on this: it builds a run from its file alone, so whatever a run starts from must
+  be in there.
 - **A scenario is a list of actions, nothing more.** It names no component, so it runs against any
   that fits, and the run file holds its actions, not its name. No assertions, variables, conditions
   or loops: that is what Python is for.
@@ -45,7 +47,7 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
 ```
 src/otter_dev/
 ├── cli.py          the commands and exit codes (Cyclopts)
-├── runner.py       a run: plan (load + check), then record, build, apply actions, close
+├── runner.py       a run: plan (load + check), then record, build, apply actions, close; reruns
 ├── scenarios.py    scenario files: a sequence of actions, expanded when loaded
 ├── actions.py      action files; matching a method and its arguments to the built instance
 ├── components.py   component files, tags, importing factories, checking, building bottom-up
@@ -53,13 +55,14 @@ src/otter_dev/
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
-├── runs.py         writing a run file; finding, selecting and removing runs
+├── runs.py         writing a run file; finding, reading, selecting and removing runs
 ├── records.py      the run-file lines (pydantic models)
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml
 └── errors.py       InvalidInput, ProjectRaised
 tests/
 ├── projects/sample/   a plain project (no otter-dev imports) with components, actions and scenarios
 ├── test_cli.py        end to end through the command, on a copy of the sample project
+├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean
 └── test_units.py      files, signatures, values, observe, settings
 ```

@@ -50,6 +50,7 @@ __all__ = [
     "contains_component",
     "load_component",
     "materialize",
+    "parse_component",
     "plain",
     "resolve",
     "to_record",
@@ -96,6 +97,12 @@ class ComponentNode:
 def load_component(target: str, *, components: Path, cwd: Path) -> ComponentNode:
     """The component `target` names: a reference below `components` or a path (from `cwd`)."""
     return _load_file(locate(target, folder=components, relative_to=cwd, what="component"), components, ())
+
+
+def parse_component(data: dict[str, object], *, origin: str, here: Path, components: Path) -> ComponentNode:
+    """The component written as `data`, with its tags followed. Paths in `!ref` are relative to
+    `here`; `origin` says where it is written, for error messages."""
+    return _node(data, origin, here, components, (), where="")
 
 
 def _load_file(path: Path, components: Path, stack: tuple[Path, ...]) -> ComponentNode:

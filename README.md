@@ -117,6 +117,26 @@ actions on the same instance (`-a step -a step -a step`).
 
 At the end the instance is closed: `aclose()` or `close()`, if it has one.
 
+### Rerunning
+
+```bash
+otter-dev rerun ID [--json] [--traceback]
+```
+
+Runs a recorded run again with your code as it is now, and records it as a new run; the old run file
+is left as it was. `ID` is the run file's name without `.jsonl`, or enough of its start to tell it
+apart. Output and exit codes are those of `run`.
+
+The component and actions come from the run file alone, so it works after the files they were written
+in have changed or gone, and for runs that failed or were interrupted. What can differ from the first
+time, besides your code:
+
+- `!secret` is read from the environment again, as only its name was recorded. `!env` is not: the
+  recorded value is used.
+- Values come back as the JSON the run file holds: a YAML date as a string (made a date again where a
+  type hint asks for one), a mapping's number keys as strings, `.nan` as null.
+- Whatever your code reads for itself: files, databases, the clock.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -137,7 +157,7 @@ come first and hold configs, never file names, so a run file describes its run o
 
 | `kind` | Fields |
 |---|---|
-| `run` | `id`, `started_at` |
+| `run` | `id`, `started_at`, `actions` (how many) |
 | `component` | `component`, `config` (nested components inline as `{"!component": ...}`) |
 | `action` | `action`, `method`, `args` (one per action) |
 | `start` | `action`, `at` |

@@ -1,6 +1,7 @@
 """The `otter-dev` command.
 
     otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
+    otter-dev rerun ID [--json] [--traceback]
     otter-dev root
     otter-dev runs list [--component TEXT] [--status STATUS] [--last N]
     otter-dev runs clean (--older-than AGE | --keep N | --status STATUS | --all) [--dry-run] [-y]
@@ -77,10 +78,50 @@ def run(
     """
     cwd = Path.cwd()
     root = _root()
+    _import_from_project(cwd)
+    checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
+    return _run(checked, component, root=root, cwd=cwd, as_json=as_json, show_traceback=show_traceback)
+
+
+@app.command
+def rerun(
+    run_id: Annotated[str, cyclopts.Parameter(name="ID")],
+    /,
+    *,
+    as_json: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
+    show_traceback: Annotated[bool, cyclopts.Parameter(name="--traceback")] = False,
+) -> int:
+    """Run a recorded run again, with the code as it is now, as a new run.
+
+    The component and the actions come from the run file, so the files they were written in may
+    have changed or gone. Each !secret is read from the environment again; each !env is the value
+    recorded.
+
+    Parameters
+    ----------
+    run_id
+        The run's id (its file's name, without .jsonl), or enough of its start to tell it apart.
+    as_json
+        Print every line of the new run file on stdout, instead of each value.
+    show_traceback
+        If the project's code raises, print its full traceback too.
+    """
+    cwd = Path.cwd()
+    root = _root()
+    _import_from_project(cwd)
+    checked = runner.plan_rerun(run_id, root=root)
+    return _run(checked, checked.component.target, root=root, cwd=cwd, as_json=as_json, show_traceback=show_traceback)
+
+
+def _import_from_project(cwd: Path) -> None:
+    """Put the project's root first on the import path, so its factories can be imported."""
     project = str(project_root(cwd))
     if project not in sys.path:
         sys.path.insert(0, project)
-    checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
+
+
+def _run(checked: runner.Plan, component: str, *, root: Root, cwd: Path, as_json: bool, show_traceback: bool) -> int:
+    """Carry out a checked run, printing as it goes. `component` is what to call it in errors."""
     runs = root.runs if recording(cwd, os.environ) else None
 
     def echo(line: BaseModel) -> None:

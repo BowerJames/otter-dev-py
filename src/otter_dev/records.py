@@ -1,6 +1,6 @@
 """The run file: `<root>/runs/<id>.jsonl`, one JSON object per line, each with a `kind`.
 
-    run         id, started_at
+    run         id, started_at, and how many actions it has
     component   the component (import path) and its config, written out in full
     action      one per action, in order: method and args, written out in full
     start       an action starts
@@ -43,6 +43,9 @@ class RunStarted(_Line):
     kind: Literal["run"] = "run"
     id: str = Field(description="The run's id, a UUID; the file is <id>.jsonl.")
     started_at: datetime = Field(description="When the run started (UTC).")
+    actions: int | None = Field(
+        default=None, ge=0, description="How many action lines follow; null in files from before this was kept."
+    )
 
 
 class ComponentRecord(_Line):

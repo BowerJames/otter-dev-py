@@ -1,4 +1,4 @@
-"""Run files: writing one, and finding, listing and removing them in `<root>/runs/`.
+"""Run files: writing one, and finding, reading and removing them in `<root>/runs/`.
 
 Only files that are verifiably runs are ever touched: `<uuid>.jsonl` whose first line is a valid
 `run` line with that same id. Symlinks are never followed; anything else in runs/ is left alone.
@@ -17,13 +17,16 @@ from pydantic import BaseModel, ValidationError
 
 from otter_dev.errors import InvalidInput
 from otter_dev.records import ActionRecord, ComponentRecord, RunEnded, RunStarted
+from otter_dev.settings import display_path
 
 __all__ = [
     "STILL_RUNNING_FOR",
     "RunFile",
     "StoredRun",
+    "find_run",
     "find_runs",
     "parse_age",
+    "read_start",
     "remove_runs",
     "select_runs",
 ]
@@ -89,6 +92,36 @@ def find_runs(runs: Path, *, status: Collection[str] | None = None, component: s
     return sorted(found, key=lambda run: (run.started.started_at, run.started.id), reverse=True)
 
 
+def find_run(runs: Path, run_id: str) -> StoredRun:
+    """The one run in `runs` whose id is, or starts with, `run_id`."""
+    wanted = run_id.strip().lower()
+    found = sorted(_scan(runs, prefix=wanted), key=lambda run: run.started.id) if wanted else []
+    if not found:
+        raise InvalidInput(f"no run {run_id!r} in {display_path(runs)}; `otter-dev runs list` shows them")
+    if len(found) > 1:
+        ids = ", ".join(run.started.id for run in found[:5]) + (", ..." if len(found) > 5 else "")
+        raise InvalidInput(f"{run_id!r} is the start of {len(found)} runs' ids: {ids}; give more of it")
+    return found[0]
+
+
+def read_start(run: StoredRun) -> tuple[ComponentRecord, list[ActionRecord]]:
+    """The starting conditions of `run`: its component and all its actions. Refuses a run that died
+    before they were all written, rather than return some of them."""
+    _, *lines = _lines(run.path)
+    component = _parse(ComponentRecord, lines[0]) if lines else None
+    actions: list[ActionRecord] = []
+    for line in lines[1:]:
+        action = _parse(ActionRecord, line)
+        if action is None:
+            break
+        actions.append(action)
+    # A file from before the count was kept is known to be whole only if the run ended.
+    whole = len(actions) == run.started.actions if run.started.actions is not None else run.ended is not None
+    if component is None or not whole:
+        raise InvalidInput(f"{display_path(run.path)}: the run's starting conditions are incomplete, so it can't be rerun")
+    return component, actions
+
+
 def select_runs(runs: list[StoredRun], *, now: datetime, older_than: timedelta | None, keep: int | None) -> list[StoredRun]:
     """Of `runs` (newest first): those beyond the newest `keep`, and older than `older_than`."""
     selected = []
@@ -115,15 +148,22 @@ def parse_age(text: str) -> timedelta:
     return timedelta(**{_AGE_UNITS[match.group(2)]: int(match.group(1))})
 
 
-def _scan(runs: Path) -> Iterator[StoredRun]:
+def _lines(path: Path) -> list[str]:
+    """The lines of a run file. Not `splitlines`, which also splits at characters that JSON leaves
+    as they are inside a string, such as U+2028."""
+    return path.read_text(encoding="utf-8").removesuffix("\n").split("\n")
+
+
+def _scan(runs: Path, *, prefix: str = "") -> Iterator[StoredRun]:
+    """Every verifiable run in `runs` whose id starts with `prefix`."""
     if runs.is_symlink() or not runs.is_dir():
         return
     for path in runs.iterdir():
-        if path.is_symlink() or not path.is_file() or not _RUN_FILE.match(path.name):
+        if not path.stem.startswith(prefix) or not _RUN_FILE.match(path.name):
             continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines:
+        if path.is_symlink() or not path.is_file():
             continue
+        lines = _lines(path)
         try:
             started = RunStarted.model_validate_json(lines[0])
         except ValidationError:

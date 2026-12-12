@@ -37,6 +37,7 @@ __all__ = [
     "is_path",
     "locate",
     "read_file",
+    "read_tags",
 ]
 
 
@@ -118,16 +119,16 @@ _PARSERS: dict[str, Callable[[str], object]] = {".yaml": _yaml, ".yml": _yaml, "
 SUFFIXES: tuple[str, ...] = tuple(_PARSERS)
 
 
-def _mapping_tags(value: object, where: str) -> object:
+def read_tags(value: object, where: str) -> object:
     """`value` with every one-key mapping `{"!tag": x}` read as that tag."""
     if isinstance(value, dict):
         if len(value) == 1 and (key := next(iter(value))) in TAGS:
-            return _tag(key, _mapping_tags(value[key], where), where)
-        return {key: _mapping_tags(item, where) for key, item in value.items()}
+            return _tag(key, read_tags(value[key], where), where)
+        return {key: read_tags(item, where) for key, item in value.items()}
     if isinstance(value, list):
-        return [_mapping_tags(item, where) for item in value]
+        return [read_tags(item, where) for item in value]
     if isinstance(value, Inline):
-        return Inline({key: _mapping_tags(item, where) for key, item in value.value.items()})
+        return Inline({key: read_tags(item, where) for key, item in value.value.items()})
     return value
 
 
@@ -143,7 +144,7 @@ def read_file(path: Path) -> dict[str, object]:
     except OSError as exc:
         raise InvalidInput(f"{path}: cannot read it: {exc.strerror}") from exc
     try:
-        data = _mapping_tags(parser(text), str(path))
+        data = read_tags(parser(text), str(path))
     except InvalidInput as exc:
         raise InvalidInput(f"{path}: {exc}") from exc
     except (yaml.YAMLError, tomllib.TOMLDecodeError, json.JSONDecodeError) as exc:

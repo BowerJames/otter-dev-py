@@ -13,6 +13,10 @@
 The project's exceptions are observations: recorded, and the run stops with status error. An
 input that turns out not to fit (a built instance of the wrong type, an action the instance
 doesn't have) is recorded too, then raised as InvalidInput.
+
+A rerun differs only in step 1: the component and actions come from a run file's starting
+conditions instead of from files. `!secret`s are read from the environment again, since only their
+names were recorded; `!env`s are the values recorded.
 """
 
 import asyncio
@@ -27,8 +31,9 @@ from typing import Literal
 from pydantic import BaseModel, JsonValue
 
 from otter_dev import actions as actions_module
-from otter_dev.components import ComponentNode, build, check, close, close_all, load_component, to_record
+from otter_dev.components import ComponentNode, build, check, close, close_all, load_component, parse_component, to_record
 from otter_dev.errors import InvalidInput, ProjectRaised, qualified_name
+from otter_dev.files import read_tags
 from otter_dev.observe import observe
 from otter_dev.records import (
     ActionRecord,
@@ -41,12 +46,12 @@ from otter_dev.records import (
     RunStarted,
     Status,
 )
-from otter_dev.runs import RunFile
+from otter_dev.runs import RunFile, find_run, read_start
 from otter_dev.scenarios import load_scenario
-from otter_dev.settings import Root
+from otter_dev.settings import Root, display_path
 from otter_dev.values import to_json
 
-__all__ = ["Outcome", "Plan", "plan", "run"]
+__all__ = ["Outcome", "Plan", "plan", "plan_rerun", "run"]
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,34 @@ def plan(component: str, actions: Sequence[str], *, scenario: str | None = None,
         actions_module.load_action(each, actions=root.actions, components=root.components, relative_to=cwd)
         for each in actions
     ]
+    return _checked(node, loaded)
+
+
+def plan_rerun(run_id: str, *, root: Root) -> Plan:
+    """Steps 1 and 2 for a recorded run, named by its id or the start of it. Raises as `plan` does."""
+    stored = find_run(root.runs, run_id)
+    component, actions = read_start(stored)
+    origin = str(display_path(stored.path))
+    node = parse_component(
+        {"component": component.component, "config": read_tags(component.config, origin)},
+        origin=origin,
+        here=root.runs,
+        components=root.components,
+    )
+    loaded = [
+        actions_module.parse_action(
+            {"method": action.method, "args": read_tags(action.args, origin)},
+            name=None,
+            origin=f"{origin}, action {action.action}",
+            here=root.runs,
+            components=root.components,
+        )
+        for action in actions
+    ]
+    return _checked(node, loaded)
+
+
+def _checked(node: ComponentNode, loaded: list[actions_module.Action]) -> Plan:
     check(node)
     for action in loaded:
         actions_module.check(action)
@@ -107,7 +140,7 @@ async def run(
         failure = failure or found
 
     try:
-        file.write(RunStarted(id=file.id, started_at=datetime.now(UTC)))
+        file.write(RunStarted(id=file.id, started_at=datetime.now(UTC), actions=len(checked.actions)))
         if file.path is not None:
             on_start(file.path)
         record = to_record(checked.component)
