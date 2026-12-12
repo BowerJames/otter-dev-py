@@ -13,7 +13,7 @@ In three steps, each catching what it can as early as it can:
 1. `load_component`: read the files, follow every `!ref`, read every `!env`/`!secret` from the
    environment (a missing variable is an error).
 2. `check`: import every factory and match its config to its parameters. Arguments that contain
-   no component are validated against their type hints now; a SecretStr must come from `!secret`.
+   no component are validated against their type hints now.
 3. `build` (async), bottom-up: a component's own components first, each a fresh instance; then its
    arguments that contain components are validated, with the real instances; then its factory is
    called (and awaited, if it returns an awaitable). If anything fails, what this component
@@ -35,7 +35,6 @@ from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.files import Env, Inline, Ref, Secret, locate, read_file
 from otter_dev.settings import display_path
 from otter_dev.signatures import Bound, Signature, signature_of
-from otter_dev.values import secrets_in
 
 __all__ = [
     "ComponentNode",
@@ -49,7 +48,6 @@ __all__ = [
     "close",
     "close_all",
     "contains_component",
-    "guard",
     "load_component",
     "materialize",
     "plain",
@@ -222,8 +220,6 @@ def check_value(signature: Signature, bound: Bound, *, where: str) -> tuple[dict
         else:
             data[name] = value
     validated = signature.validate({name: materialize(value, {}) for name, value in data.items()}, where=where)
-    for name in data:
-        guard(validated[name], data[name], where=f"{where}: {name}")
     return validated, deferred
 
 
@@ -259,25 +255,6 @@ def _import(target: str, origin: str) -> Callable[..., object]:
     return found
 
 
-def guard(validated: object, given: object, *, where: str, skip: frozenset[int] = frozenset()) -> None:
-    """Refuse a SecretStr that didn't come from `!secret`: written literally or with `!env`, its
-    value would be in the run file."""
-    allowed = {each.value for each in _secret_values(given)}
-    for secret in secrets_in(validated, skip=skip):
-        if secret.get_secret_value() not in allowed:
-            raise InvalidInput(f"{where}: a secret must be given with !secret NAME, so it is never recorded")
-
-
-def _secret_values(value: object) -> list[SecretValue]:
-    if isinstance(value, SecretValue):
-        return [value]
-    if isinstance(value, dict):
-        return [found for item in value.values() for found in _secret_values(item)]
-    if isinstance(value, list | tuple):
-        return [found for item in value for found in _secret_values(item)]
-    return []
-
-
 def materialize(value: object, built: dict[int, object]) -> object:
     """`value` as passed to a callable: env and secret values as strings, each ComponentNode as the
     instance built for it (by id)."""
@@ -306,11 +283,7 @@ async def build(node: ComponentNode) -> object:
         arguments = dict(node.data)
         if deferred:
             values = {name: materialize(value, built) for name, value in deferred.items()}
-            validated = node.signature.validate(values, where=node.origin)
-            skip = frozenset(id(instance) for instance in instances)
-            for name in deferred:
-                guard(validated[name], deferred[name], where=f"{node.origin}: {name}", skip=skip)
-            arguments.update(validated)
+            arguments.update(node.signature.validate(values, where=node.origin))
         try:
             instance = node.signature.call(node.factory, arguments, [])
             while inspect.isawaitable(instance):

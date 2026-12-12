@@ -32,6 +32,9 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
   arguments that contain components are checked against the real instances when they are built.
 - **Run files describe themselves.** Starting conditions hold resolved configs, never file names;
   `!env` is recorded as its value, `!secret` as `{"!secret": NAME}`. Never write a secret value.
+- **Tags are otter-dev's business only.** They are resolved before the project is called and
+  impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
+  recorded).
 - **Commands never wait for input**, except `runs clean`'s y/N at a terminal (`-y` otherwise).
 
 ## Layout
@@ -45,7 +48,7 @@ src/otter_dev/
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
-├── values.py       values as JSON; finding SecretStr values
+├── values.py       values as JSON
 ├── runs.py         writing a run file; finding, selecting and removing runs
 ├── records.py      the run-file lines (pydantic models)
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml

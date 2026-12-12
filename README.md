@@ -57,7 +57,10 @@ config:                                    # the callable's arguments, by name
   missing names, and every value. Parameters whose type can't be checked at runtime (a Protocol
   that isn't `@runtime_checkable`, an unresolvable annotation) accept anything.
 - Each `!ref` and `!component` builds a fresh instance. A factory may be async.
-- A value typed `SecretStr` must come from `!secret`, so a pasted key never reaches a run file.
+- `!env` and `!secret` both pass the variable's value as a plain string, whatever the parameter's
+  type. The only difference is what the run file keeps: the value for `!env`, the name for
+  `!secret`. otter-dev never inspects your types to decide what is secret; a value written
+  directly in a file is recorded as written.
 - Environment variables come from the process as it is; otter-dev loads no `.env` file.
 
 ## Actions

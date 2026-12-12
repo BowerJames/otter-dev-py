@@ -107,14 +107,20 @@ def test_secrets_are_recorded_by_name(project: Path, otter: Otter, monkeypatch: 
     assert only_run(project)[1]["config"]["api_key"] == {"!secret": "SAMPLE_API_KEY"}
 
 
-@pytest.mark.parametrize("component", ["broken:literal-secret", "broken:env-secret"])
-def test_a_secret_must_come_from_secret(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch, component: str) -> None:
+def test_secret_values_are_passed_as_plain_values(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """otter-dev doesn't care how a parameter is typed: a str parameter gets the value as is."""
+    monkeypatch.setenv("SAMPLE_NAME", "key-1234567890")
+    component = project / "c.yaml"
+    component.write_text("component: sample_things:greeter\nconfig: {name: !secret SAMPLE_NAME}\n")
+    assert otter("run", "c.yaml", "-a", "greet").values == ["key-1234567890 greets world!"]
+    assert only_run(project)[1]["config"] == {"name": {"!secret": "SAMPLE_NAME"}}
+
+
+def test_values_given_directly_are_never_refused(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A literal value or !env where the project types a SecretStr is the project's own business."""
     monkeypatch.setenv("SAMPLE_API_KEY", "key-1234567890")
-    result = otter("run", component, "-a", "describe")
-    assert result.code == 2
-    assert "a secret must be given with !secret NAME" in result.err
-    assert "key-1234567890" not in result.err and "sk-literal-key" not in result.err
-    assert run_files(project) == []
+    for component in ("literal-key", "env-key"):
+        assert otter("run", component, "-a", "describe").code == 0
 
 
 # --- Invalid inputs: exit 2 ---------------------------------------------------------------

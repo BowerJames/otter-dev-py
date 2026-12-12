@@ -18,7 +18,7 @@ from otter_dev.observe import observe
 from otter_dev.runs import parse_age
 from otter_dev.settings import recording, resolve_root
 from otter_dev.signatures import signature_of
-from otter_dev.values import secrets_in, to_json
+from otter_dev.values import to_json
 
 # --- files ---------------------------------------------------------------------------------
 
@@ -190,13 +190,6 @@ def test_to_json() -> None:
     assert to_json(Path("/a")) == ("/a", None)
     value, text = to_json(object())
     assert value is None and text is not None and text.startswith("<object object")
-
-
-def test_secrets_in() -> None:
-    inner = SecretStr("b")
-    found = list(secrets_in({"a": [Model(colour=Colour.RED, key=SecretStr("a"))], "b": (inner,)}))
-    assert [secret.get_secret_value() for secret in found] == ["a", "b"]
-    assert list(secrets_in([inner], skip=frozenset({id(inner)}))) == []
 
 
 # --- observe -------------------------------------------------------------------------------

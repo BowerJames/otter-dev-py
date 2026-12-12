@@ -24,7 +24,6 @@ from pydantic import JsonValue
 
 from otter_dev.components import (
     check_nested,
-    guard,
     build_within,
     check_value,
     close_all,
@@ -161,11 +160,7 @@ async def invoke(call: Call) -> tuple[object, list[object]]:
         arguments = dict(call.data)
         if call.deferred:
             values = {name: materialize(value, built) for name, value in call.deferred.items()}
-            validated = call.signature.validate(values, where=call.action.origin)
-            skip = frozenset(id(instance) for instance in instances)
-            for name, given in call.deferred.items():
-                guard(validated[name], given, where=f"{call.action.origin}: {name}", skip=skip)
-            arguments.update(validated)
+            arguments.update(call.signature.validate(values, where=call.action.origin))
         try:
             returned = call.signature.call(call.target, arguments, call.star)
         except Exception as exc:
