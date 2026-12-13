@@ -16,10 +16,14 @@ uv run otter-dev --help
 To try the tool by hand, run it in the sample project:
 `cd tests/projects/sample && uv run --project ../../.. otter-dev run counter -a add-five`.
 Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours with
-`otter-dev runs clean --all -y` from that folder, never `rm`.
+`otter-dev runs clean --all -y` from that folder, never `rm`. Never run `otter-dev clean` there: it
+removes the sample's checked-in components, actions and scenarios. Try it on a copy.
 
 ## Principles
 
+- **Files are temporary.** Components, actions, scenarios and runs last for one piece of
+  development; `clean` then removes them all. What a project keeps from it (tests, docs) is its own
+  business. Don't add anything that only pays off for long-lived configurations.
 - **A project imports nothing from otter-dev.** No decorators, base classes, entry points or
   Python API. Factories are import paths (`module:attribute`), checked against ordinary type hints.
   Don't add anything a project would have to import.
@@ -40,7 +44,8 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
 - **Tags are otter-dev's business only.** They are resolved before the project is called and
   impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
   recorded).
-- **Commands never wait for input**, except `runs clean`'s y/N at a terminal (`-y` otherwise).
+- **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
+  (`-y` otherwise).
 
 ## Layout
 
@@ -48,6 +53,7 @@ Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours 
 src/otter_dev/
 ├── cli.py          the commands and exit codes (Cyclopts)
 ├── runner.py       a run: plan (load + check), then record, build, apply actions, close; reruns
+├── cleaning.py     clean: which files in the root are otter-dev's, and removing them
 ├── scenarios.py    scenario files: a sequence of actions, expanded when loaded
 ├── actions.py      action files; matching a method and its arguments to the built instance
 ├── components.py   component files, tags, importing factories, checking, building bottom-up
@@ -62,13 +68,14 @@ src/otter_dev/
 tests/
 ├── projects/sample/   a plain project (no otter-dev imports) with components, actions and scenarios
 ├── test_cli.py        end to end through the command, on a copy of the sample project
+├── test_clean.py      clean
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
-import-linter enforces the layers (pyproject.toml): cli → runner → scenarios → actions → components →
-files | observe | values | signatures | runs → records | settings → errors. Modules in one layer
+import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
+components → files | observe | values | signatures | runs → records | settings → errors. Modules in one layer
 must not import each other.
 
 ## Conventions

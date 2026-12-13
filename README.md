@@ -6,6 +6,9 @@ happened. otter-dev is a development tool for agreeing on interfaces and checkin
 **scenario** file puts actions in a sequence, and `otter-dev run` builds the component once, applies
 the actions in order, and writes everything to one run file.
 
+The files are temporary: they are for one piece of development, not configuration to maintain. When
+it has settled, `otter-dev clean` removes them all.
+
 Your project imports nothing from otter-dev. Any importable callable is a factory, and its ordinary
 type hints are the schema.
 
@@ -181,3 +184,17 @@ otter-dev root      # the root folder (stdout) and the setting that chose it (st
 `clean` needs a selection, touches only verifiable run files, and keeps a run without an end that
 started under an hour ago, in case it is still going. At a terminal it asks before removing; without
 one it refuses unless `-y` is given.
+
+## Cleaning up
+
+```bash
+otter-dev clean [--dry-run] [-y]
+```
+
+Removes every component, action, scenario and run file in the root. This can't be undone. It lists
+them and asks first, as `runs clean` does, and needs `-y` when there is no terminal. Subfolders left
+empty go too; `components/`, `actions/`, `scenarios/` and `runs/` stay.
+
+Only files that are verifiably otter-dev's are removed. Anything else is kept and listed with the
+reason: a file that doesn't read as what its folder holds (including one with a syntax error or an
+unknown key), a symlink, or a run that may still be going.

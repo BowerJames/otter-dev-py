@@ -3,6 +3,7 @@
     otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
     otter-dev rerun ID [--json] [--traceback]
     otter-dev root
+    otter-dev clean [--dry-run] [-y]
     otter-dev runs list [--component TEXT] [--status STATUS] [--last N]
     otter-dev runs clean (--older-than AGE | --keep N | --status STATUS | --all) [--dry-run] [-y]
 
@@ -15,7 +16,7 @@ import json
 import os
 import sys
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -23,7 +24,7 @@ from typing import Annotated, Literal, NoReturn
 import cyclopts
 from pydantic import BaseModel, JsonValue
 
-from otter_dev import runner
+from otter_dev import cleaning, runner
 from otter_dev.actions import Action
 from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.records import Failure
@@ -184,6 +185,35 @@ def show_root() -> int:
     return OK
 
 
+@app.command(name="clean")
+def clean_root(
+    *,
+    dry_run: bool = False,
+    yes: Annotated[bool, cyclopts.Parameter(name=["--yes", "-y"])] = False,
+) -> int:
+    """Remove every component, action, scenario and run, once development has settled.
+
+    This can't be undone. Anything in the root's folders that isn't verifiably otter-dev's is kept
+    and listed, as is a run without an end that started under an hour ago, in case it is still
+    going. At a terminal, removing needs a `y` answer; elsewhere the command refuses unless -y is
+    given, so it never waits for input. To remove only runs, use `otter-dev runs clean`.
+
+    Parameters
+    ----------
+    dry_run
+        Print what would be removed, and remove nothing.
+    yes
+        Remove without asking.
+    """
+    root = _root()
+    found = cleaning.look(root, now=datetime.now(UTC))
+    for path, why in found.kept:
+        _note(f"kept ({why}): {display_path(path)}")
+    return _remove(
+        found.removable, "files", lambda: cleaning.remove(found.removable, root=root), dry_run=dry_run, yes=yes
+    )
+
+
 @runs_app.command(name="list")
 def list_runs(
     *,
@@ -255,24 +285,32 @@ def clean(
     for each in candidates:
         if each.may_be_running(now):
             _note(f"kept (may still be running): {display_path(each.path)}")
-    if dry_run or (selected and not yes):
-        for each in selected:
-            print(f"would remove: {display_path(each.path)}")
+    return _remove(
+        [each.path for each in selected], "runs", lambda: remove_runs(selected), dry_run=dry_run, yes=yes
+    )
+
+
+def _remove(paths: list[Path], what: str, remove: Callable[[], None], *, dry_run: bool, yes: bool) -> int:
+    """List `paths` and, once confirmed, `remove` them: at a terminal by a `y`, elsewhere by -y only,
+    so that it never waits for input."""
+    if dry_run or (paths and not yes):
+        for path in paths:
+            print(f"would remove: {display_path(path)}")
     if dry_run:
-        _note(f"would remove {len(selected)} runs")
+        _note(f"would remove {len(paths)} {what}")
         return OK
-    if selected and not yes:
+    if paths and not yes:
         if not sys.stdin.isatty():
-            raise InvalidInput(f"not removing {len(selected)} runs without confirmation; pass -y to confirm")
+            raise InvalidInput(f"not removing {len(paths)} {what} without confirmation; pass -y to confirm")
         sys.stdout.flush()
-        print(f"Remove {len(selected)} runs? [y/N] ", end="", file=sys.stderr, flush=True)
+        print(f"Remove {len(paths)} {what}? [y/N] ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
             _note("cancelled; nothing removed")
             return OK
-    remove_runs(selected)
-    for each in selected:
-        print(f"removed: {display_path(each.path)}")
-    _note(f"removed {len(selected)} runs")
+    remove()
+    for path in paths:
+        print(f"removed: {display_path(path)}")
+    _note(f"removed {len(paths)} {what}")
     return OK
 
 

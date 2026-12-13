@@ -48,6 +48,7 @@ __all__ = [
     "close",
     "close_all",
     "contains_component",
+    "is_component",
     "load_component",
     "materialize",
     "parse_component",
@@ -56,6 +57,7 @@ __all__ = [
     "to_record",
 ]
 
+_KEYS = {"component", "config"}
 _IMPORT_PATH = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 
 
@@ -94,6 +96,18 @@ class ComponentNode:
 # --- Loading -------------------------------------------------------------------------------
 
 
+def is_component(data: dict[str, object]) -> bool:
+    """Whether `data`, as read from a file, is written as a component. Its tags aren't followed and
+    nothing is imported, so it may still not load."""
+    target = data.get("component")
+    return (
+        set(data) <= _KEYS
+        and isinstance(target, str)
+        and _IMPORT_PATH.fullmatch(target.strip()) is not None
+        and isinstance(data.get("config"), dict | None)
+    )
+
+
 def load_component(target: str, *, components: Path, cwd: Path) -> ComponentNode:
     """The component `target` names: a reference below `components` or a path (from `cwd`)."""
     return _load_file(locate(target, folder=components, relative_to=cwd, what="component"), components, ())
@@ -114,7 +128,7 @@ def _load_file(path: Path, components: Path, stack: tuple[Path, ...]) -> Compone
 
 def _node(data: dict[str, object], origin: str, here: Path, components: Path, stack: tuple[Path, ...], *, where: str) -> ComponentNode:
     at = f"{origin} ({where})" if where else origin
-    if unknown := sorted(set(data) - {"component", "config"}):
+    if unknown := sorted(set(data) - _KEYS):
         raise InvalidInput(f"{at}: unknown keys {', '.join(unknown)}; a component has `component` and `config`")
     target = data.get("component")
     if not isinstance(target, str) or not _IMPORT_PATH.fullmatch(target.strip()):

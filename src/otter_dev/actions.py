@@ -36,8 +36,9 @@ from otter_dev.files import locate, read_file
 from otter_dev.settings import display_path
 from otter_dev.signatures import Signature, signature_of
 
-__all__ = ["Action", "Call", "check", "invoke", "load_action", "parse_action", "prepare", "public_methods", "to_record"]
+__all__ = ["Action", "Call", "check", "invoke", "is_action", "load_action", "parse_action", "prepare", "public_methods", "to_record"]
 
+_KEYS = {"method", "args"}
 _PART = re.compile(r"^[A-Za-z_]\w*$")
 
 
@@ -52,6 +53,18 @@ class Action:
     """What named its file (a reference or path, as given); None if written in a scenario."""
 
 
+def is_action(data: dict[str, object]) -> bool:
+    """Whether `data`, as read from a file, is written as an action. Its tags aren't followed, so it
+    may still not load."""
+    method = data.get("method")
+    return (
+        set(data) <= _KEYS
+        and isinstance(method, str)
+        and all(_PART.fullmatch(part) for part in method.split("."))
+        and isinstance(data.get("args"), dict | list | None)
+    )
+
+
 def load_action(target: str, *, actions: Path, components: Path, relative_to: Path) -> Action:
     """The action `target` names: a reference below `actions` or a path (from `relative_to`)."""
     path = locate(target, folder=actions, relative_to=relative_to, what="action")
@@ -61,7 +74,7 @@ def load_action(target: str, *, actions: Path, components: Path, relative_to: Pa
 def parse_action(data: dict[str, object], *, name: str | None, origin: str, here: Path, components: Path) -> Action:
     """The action written as `data`, with its tags followed. Paths in `!ref` are relative to
     `here`; `origin` says where it is written, for error messages."""
-    if unknown := sorted(set(data) - {"method", "args"}):
+    if unknown := sorted(set(data) - _KEYS):
         raise InvalidInput(f"{origin}: unknown keys {', '.join(unknown)}; an action has `method` and `args`")
     method = data.get("method")
     if not isinstance(method, str) or not all(_PART.fullmatch(part) for part in method.split(".")):

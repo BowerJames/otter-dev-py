@@ -143,11 +143,13 @@ def read_file(path: Path) -> dict[str, object]:
         raise InvalidInput(f"{path}: no such file") from exc
     except OSError as exc:
         raise InvalidInput(f"{path}: cannot read it: {exc.strerror}") from exc
+    except UnicodeDecodeError as exc:
+        raise InvalidInput(f"{path}: it is not UTF-8 text") from exc
     try:
         data = read_tags(parser(text), str(path))
     except InvalidInput as exc:
         raise InvalidInput(f"{path}: {exc}") from exc
-    except (yaml.YAMLError, tomllib.TOMLDecodeError, json.JSONDecodeError) as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: JSON, TOML, and a YAML date such as 2026-13-45
         raise InvalidInput(f"{path}: invalid syntax: {exc}") from exc
     if not isinstance(data, dict):
         raise InvalidInput(f"{path}: the top level must be a mapping, not {type(data).__name__}")

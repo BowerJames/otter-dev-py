@@ -21,7 +21,13 @@ from otter_dev.errors import InvalidInput
 from otter_dev.files import Ref, locate, read_file
 from otter_dev.settings import display_path
 
-__all__ = ["load_scenario"]
+__all__ = ["is_scenario", "load_scenario"]
+
+
+def is_scenario(data: dict[str, object]) -> bool:
+    """Whether `data`, as read from a file, is written as a scenario. Its actions aren't looked at,
+    so it may still not load."""
+    return set(data) == {"actions"} and isinstance(data["actions"], list)
 
 
 def load_scenario(target: str, *, scenarios: Path, actions: Path, components: Path, cwd: Path) -> list[Action]:

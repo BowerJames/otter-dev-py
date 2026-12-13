@@ -58,11 +58,19 @@ def test_tags_in_each_format(tmp_path: Path) -> None:
         ("a: !nope x\n", "could not determine a constructor"),
         ("a: [1\n", "invalid syntax"),
         ("- 1\n", "must be a mapping"),
+        ("a: 2026-13-45\n", "invalid syntax: month must be in 1..12"),
     ],
 )
 def test_bad_files(tmp_path: Path, text: str, message: str) -> None:
     with pytest.raises(InvalidInput, match=message):
         read_file(write(tmp_path / "c.yaml", text))
+
+
+def test_a_file_that_is_not_text(tmp_path: Path) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_bytes(b"a: \xff\n")
+    with pytest.raises(InvalidInput, match="not UTF-8 text"):
+        read_file(path)
 
 
 def test_locate(tmp_path: Path) -> None:
