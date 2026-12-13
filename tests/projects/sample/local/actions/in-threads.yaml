@@ -1,0 +1,2 @@
+method: in_threads
+args: {threads: 4, each: 50}

@@ -21,6 +21,8 @@ removes the sample's checked-in components, actions and scenarios. Try it on a c
 
 ## Principles
 
+- **What the project says is recorded as it is.** Values, exceptions and logs aren't masked or
+  filtered: keeping secrets out of them is the project's job. otter-dev's is its own `!secret` tag.
 - **Files are temporary.** Components, actions, scenarios and runs last for one piece of
   development; `clean` then removes them all. What a project keeps from it (tests, docs) is its own
   business. Don't add anything that only pays off for long-lived configurations.
@@ -58,6 +60,7 @@ src/otter_dev/
 ├── actions.py      action files; matching a method and its arguments to the built instance
 ├── components.py   component files, tags, importing factories, checking, building bottom-up
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
+├── logs.py         capturing what the project logs, without changing how it logs
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
@@ -69,14 +72,15 @@ tests/
 ├── projects/sample/   a plain project (no otter-dev imports) with components, actions and scenarios
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_clean.py      clean
+├── test_logs.py       what the project logs
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
 import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
-components → files | observe | values | signatures | runs → records | settings → errors. Modules in one layer
-must not import each other.
+components → files | logs | observe | values | signatures | runs → records | settings → errors.
+Modules in one layer must not import each other.
 
 ## Conventions
 

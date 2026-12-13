@@ -1,5 +1,7 @@
 """A small project for otter-dev's tests: plain Python that imports nothing from otter-dev."""
 
+import logging
+import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Protocol
 
@@ -111,3 +113,47 @@ class Unclosable:
 
     def ping(self) -> str:
         return "pong"
+
+
+LOG = logging.getLogger("sample.noisy")
+
+
+class Noisy:
+    """Logs at every stage; `configure` sets logging up as an app would."""
+
+    def __init__(self, configure: bool = False) -> None:
+        if configure:
+            logging.basicConfig(level=logging.INFO, format="APP %(message)s")
+        LOG.warning("building")
+
+    def work(self) -> Iterator[int]:
+        LOG.info("starting")
+        yield 1
+        LOG.warning("%s way", "half")
+        yield 2
+
+    def swallow(self) -> str:
+        try:
+            raise ValueError("hidden")
+        except ValueError:
+            LOG.exception("carrying on")
+        return "fine"
+
+    def misuse(self) -> None:
+        LOG.warning("%d items", "no")
+        LOG.warning("odd name \udcff")
+
+    def in_threads(self, threads: int, each: int) -> Iterator[int]:
+        def log(thread: int) -> None:
+            for n in range(each):
+                LOG.warning("thread %d: %d", thread, n)
+
+        started = [threading.Thread(target=log, args=(n,)) for n in range(threads)]
+        for thread in started:
+            thread.start()
+        yield from range(each)
+        for thread in started:
+            thread.join()
+
+    def close(self) -> None:
+        LOG.warning("closing")

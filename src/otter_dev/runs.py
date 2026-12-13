@@ -6,6 +6,7 @@ Only files that are verifiably runs are ever touched: `<uuid>.jsonl` whose first
 
 import json
 import re
+import threading
 import uuid
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
@@ -40,7 +41,8 @@ _AGE_UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days", "w": "w
 
 class RunFile:
     """One run's lines. Each line goes to the file (when recording; flushed, so a crash keeps
-    everything so far) and to `echo`."""
+    everything so far) and to `echo`. Lines may come from any thread, since a project can log from
+    any."""
 
     def __init__(self, folder: Path | None, echo: Callable[[BaseModel], None]) -> None:
         self.id = str(uuid.uuid4())
@@ -51,12 +53,14 @@ class RunFile:
             self.path = folder / f"{self.id}.jsonl"
             self._file = self.path.open("x", encoding="utf-8")
         self._echo = echo
+        self._lock = threading.RLock()
 
     def write(self, line: BaseModel) -> None:
-        if self._file is not None:
-            self._file.write(line.model_dump_json() + "\n")
-            self._file.flush()
-        self._echo(line)
+        with self._lock:
+            if self._file is not None:
+                self._file.write(line.model_dump_json() + "\n")
+                self._file.flush()
+            self._echo(line)
 
     def close(self) -> None:
         if self._file is not None:

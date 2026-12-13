@@ -13,17 +13,18 @@ from support import PROJECTS, Otter, Result
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """A fresh copy of tests/projects/sample as the working directory, with recording on and no
-    OTTER_DEV_* or SAMPLE_* variables set. Its modules are forgotten afterwards."""
+    OTTER_DEV_* or SAMPLE_* variables set. Its own modules are forgotten afterwards."""
     folder = tmp_path / "sample"
     shutil.copytree(PROJECTS / "sample", folder, ignore=shutil.ignore_patterns("runs", "__pycache__"))
     monkeypatch.chdir(folder)
     for name in ("OTTER_DEV_ROOT", "OTTER_DEV_RECORD", "SAMPLE_NAME", "SAMPLE_BASE_URL", "SAMPLE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    path, modules = list(sys.path), set(sys.modules)
+    path = list(sys.path)
     yield folder
     sys.path[:] = path
-    for name in set(sys.modules) - modules:
-        del sys.modules[name]
+    for name, module in list(sys.modules.items()):
+        if Path(getattr(module, "__file__", None) or "/").is_relative_to(folder):
+            del sys.modules[name]
 
 
 @pytest.fixture

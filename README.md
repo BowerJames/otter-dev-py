@@ -101,7 +101,7 @@ actions:
 ## Running
 
 ```bash
-otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
+otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--log-level LEVEL] [--json] [--traceback]
 ```
 
 The component is built once and each action is called on it in order: the scenario's first, then
@@ -120,10 +120,24 @@ actions on the same instance (`-a step -a step -a step`).
 
 At the end the instance is closed: `aclose()` or `close()`, if it has one.
 
+### Logs
+
+What is logged through Python's `logging` while your component is built, called and closed is
+recorded in the run file, in order with the items and results, with the traceback of any exception
+logged. How your code logs isn't changed, and otter-dev doesn't print logs itself, except as lines of
+`--json`.
+
+- Python logs only warnings and errors unless told otherwise, and what sets your app's logging up may
+  not run here. `--log-level info` (or `debug`, `warning`, `error`) sets the root logger's level for
+  the run; a level your code sets on a logger still wins for it.
+- Logs are recorded as your code writes them, as are values and exceptions: keep secrets out of them.
+- A log from a background task or thread belongs to the action going on at the time. Not recorded:
+  logs from importing your modules, and from libraries that don't use `logging`.
+
 ### Rerunning
 
 ```bash
-otter-dev rerun ID [--json] [--traceback]
+otter-dev rerun ID [--log-level LEVEL] [--json] [--traceback]
 ```
 
 Runs a recorded run again with your code as it is now, and records it as a new run; the old run file
@@ -164,6 +178,7 @@ come first and hold configs, never file names, so a run file describes its run o
 | `component` | `component`, `config` (nested components inline as `{"!component": ...}`) |
 | `action` | `action`, `method`, `args` (one per action) |
 | `start` | `action`, `at` |
+| `log` | `action` (null while building or closing the component), `at`, `level`, `logger`, `message`, `traceback` |
 | `item` | `action`, `at`, `value`, `repr` (zero or more) |
 | `result` | `action`, `value`, `repr`, `items`, `duration_seconds` |
 | `error` | `during` (build, action or close), `action`, `type`, `message`, `traceback`, `duration_seconds` |

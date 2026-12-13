@@ -4,6 +4,7 @@
     component   the component (import path) and its config, written out in full
     action      one per action, in order: method and args, written out in full
     start       an action starts
+    log         something logged through Python's logging, in order with the lines around it
     item        a value the action's call yielded (0 or more)
     result      the action finished: what the call returned
     error       the project's code raised, or an input didn't fit: during build, action or close
@@ -26,6 +27,7 @@ __all__ = [
     "ComponentRecord",
     "Failure",
     "Item",
+    "Logged",
     "RunEnded",
     "RunLine",
     "RunStarted",
@@ -67,6 +69,16 @@ class ActionStarted(_Line):
     at: datetime
 
 
+class Logged(_Line):
+    kind: Literal["log"] = "log"
+    action: int | None = Field(ge=1, description="The action going on; null while building or closing the component.")
+    at: datetime
+    level: str = Field(description="The level's name, e.g. WARNING.")
+    logger: str = Field(description="The logger's name.")
+    message: str
+    traceback: str | None = Field(default=None, description="The exception logged with it, if any.")
+
+
 class Item(_Line):
     kind: Literal["item"] = "item"
     action: int = Field(ge=1)
@@ -102,6 +114,6 @@ class RunEnded(_Line):
 
 
 RunLine = Annotated[
-    RunStarted | ComponentRecord | ActionRecord | ActionStarted | Item | ActionResult | Failure | RunEnded,
+    RunStarted | ComponentRecord | ActionRecord | ActionStarted | Logged | Item | ActionResult | Failure | RunEnded,
     Field(discriminator="kind"),
 ]

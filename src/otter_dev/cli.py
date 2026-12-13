@@ -1,7 +1,7 @@
 """The `otter-dev` command.
 
-    otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--json] [--traceback]
-    otter-dev rerun ID [--json] [--traceback]
+    otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--log-level LEVEL] [--json] [--traceback]
+    otter-dev rerun ID [--log-level LEVEL] [--json] [--traceback]
     otter-dev root
     otter-dev clean [--dry-run] [-y]
     otter-dev runs list [--component TEXT] [--status STATUS] [--last N]
@@ -27,6 +27,7 @@ from pydantic import BaseModel, JsonValue
 from otter_dev import cleaning, runner
 from otter_dev.actions import Action
 from otter_dev.errors import InvalidInput, ProjectRaised
+from otter_dev.logs import LogLevel
 from otter_dev.records import Failure
 from otter_dev.runs import StoredRun, find_runs, parse_age, remove_runs, select_runs
 from otter_dev.settings import Root, display_path, project_root, recording, resolve_root
@@ -58,6 +59,7 @@ def run(
     *,
     scenario: Annotated[str | None, cyclopts.Parameter(name=["--scenario", "-s"])] = None,
     action: Annotated[list[str] | None, cyclopts.Parameter(name=["--action", "-a"])] = None,
+    log_level: LogLevel | None = None,
     as_json: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
     show_traceback: Annotated[bool, cyclopts.Parameter(name="--traceback")] = False,
 ) -> int:
@@ -72,6 +74,10 @@ def run(
         Its actions come before any given with -a.
     action
         An action: a reference (in the root's actions/ folder) or a path. Repeat for a sequence.
+    log_level
+        Record logs from this level up, by setting the root logger's level: by default only
+        warnings and errors are logged, unless your code configures logging. Logs are recorded (and
+        printed by --json); whether they also reach the terminal is up to your code.
     as_json
         Print every line of the run file on stdout, instead of each value.
     show_traceback
@@ -81,7 +87,7 @@ def run(
     root = _root()
     _import_from_project(cwd)
     checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
-    return _run(checked, component, root=root, cwd=cwd, as_json=as_json, show_traceback=show_traceback)
+    return _run(checked, component, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
 
 
 @app.command
@@ -89,6 +95,7 @@ def rerun(
     run_id: Annotated[str, cyclopts.Parameter(name="ID")],
     /,
     *,
+    log_level: LogLevel | None = None,
     as_json: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
     show_traceback: Annotated[bool, cyclopts.Parameter(name="--traceback")] = False,
 ) -> int:
@@ -102,6 +109,10 @@ def rerun(
     ----------
     run_id
         The run's id (its file's name, without .jsonl), or enough of its start to tell it apart.
+    log_level
+        Record logs from this level up, by setting the root logger's level: by default only
+        warnings and errors are logged, unless your code configures logging. Logs are recorded (and
+        printed by --json); whether they also reach the terminal is up to your code.
     as_json
         Print every line of the new run file on stdout, instead of each value.
     show_traceback
@@ -111,7 +122,7 @@ def rerun(
     root = _root()
     _import_from_project(cwd)
     checked = runner.plan_rerun(run_id, root=root)
-    return _run(checked, checked.component.target, root=root, cwd=cwd, as_json=as_json, show_traceback=show_traceback)
+    return _run(checked, checked.component.target, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
 
 
 def _import_from_project(cwd: Path) -> None:
@@ -121,7 +132,16 @@ def _import_from_project(cwd: Path) -> None:
         sys.path.insert(0, project)
 
 
-def _run(checked: runner.Plan, component: str, *, root: Root, cwd: Path, as_json: bool, show_traceback: bool) -> int:
+def _run(
+    checked: runner.Plan,
+    component: str,
+    *,
+    root: Root,
+    cwd: Path,
+    log_level: LogLevel | None,
+    as_json: bool,
+    show_traceback: bool,
+) -> int:
     """Carry out a checked run, printing as it goes. `component` is what to call it in errors."""
     runs = root.runs if recording(cwd, os.environ) else None
 
@@ -144,7 +164,17 @@ def _run(checked: runner.Plan, component: str, *, root: Root, cwd: Path, as_json
 
     outcome: runner.Outcome | None = None
     try:
-        outcome = asyncio.run(runner.run(checked, runs=runs, echo=echo, on_value=on_value, on_action=on_action, on_start=on_start))
+        outcome = asyncio.run(
+            runner.run(
+                checked,
+                runs=runs,
+                echo=echo,
+                on_value=on_value,
+                on_action=on_action,
+                on_start=on_start,
+                log_level=log_level,
+            )
+        )
     finally:
         if started:
             status = outcome.status if outcome is not None else _ended_status(started[0])

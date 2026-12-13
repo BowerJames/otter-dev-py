@@ -10,6 +10,8 @@
    in an action's arguments are built just before it and closed after it.
 6. Close the instance, whatever happened.
 
+From 4 to 6, what is logged through Python's `logging` is recorded too, in order (otter_dev.logs).
+
 The project's exceptions are observations: recorded, and the run stops with status error. An
 input that turns out not to fit (a built instance of the wrong type, an action the instance
 doesn't have) is recorded too, then raised as InvalidInput.
@@ -20,6 +22,7 @@ names were recorded; `!env`s are the values recorded.
 """
 
 import asyncio
+import logging
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -34,6 +37,7 @@ from otter_dev import actions as actions_module
 from otter_dev.components import ComponentNode, build, check, close, close_all, load_component, parse_component, to_record
 from otter_dev.errors import InvalidInput, ProjectRaised, qualified_name
 from otter_dev.files import read_tags
+from otter_dev.logs import LogLevel, capture, describe
 from otter_dev.observe import observe
 from otter_dev.records import (
     ActionRecord,
@@ -42,6 +46,7 @@ from otter_dev.records import (
     ComponentRecord,
     Failure,
     Item,
+    Logged,
     RunEnded,
     RunStarted,
     Status,
@@ -124,14 +129,24 @@ async def run(
     on_value: Callable[[JsonValue, str | None], None],
     on_action: Callable[[int, actions_module.Action], None],
     on_start: Callable[[Path], None],
+    log_level: LogLevel | None = None,
 ) -> Outcome:
     """Steps 3 to 6. `runs` is the folder to record in (None: not recorded). `echo` receives every
     line, `on_value` each item and each result that isn't None, `on_action` each action as it
-    starts, and `on_start` the run file's path once it exists."""
+    starts, and `on_start` the run file's path once it exists. `log_level` sets the root logger's."""
     file = RunFile(runs, echo)
     status: Status = "ok"
     message: str | None = None
     failure: Failure | None = None
+
+    current: int | None = None
+
+    def on_record(record: logging.LogRecord) -> None:
+        text, error = describe(record)
+        at = datetime.fromtimestamp(record.created, UTC)
+        file.write(
+            Logged(action=current, at=at, level=record.levelname, logger=record.name, message=text, traceback=error)
+        )
 
     def fail(found: Failure) -> None:
         nonlocal status, message, failure
@@ -151,41 +166,44 @@ async def run(
             assert isinstance(args, dict | list)
             file.write(ActionRecord(action=number, method=action.method, args=args))
 
-        started = time.perf_counter()
-        try:
-            instance = await build(checked.component)
-        except (ProjectRaised, InvalidInput) as exc:
-            fail(_failure("build", None, exc, started))
-            if isinstance(exc, InvalidInput):
-                raise
-            return Outcome(status=status, failure=failure, path=file.path)
-
-        try:
-            calls = []
-            for number, action in enumerate(checked.actions, start=1):
-                started = time.perf_counter()
-                try:
-                    calls.append(actions_module.prepare(instance, action))
-                except (ProjectRaised, InvalidInput) as exc:
-                    fail(_failure("action", number, exc, started))
-                    if isinstance(exc, InvalidInput):
-                        raise
-                    return Outcome(status=status, failure=failure, path=file.path)
-            for number, call in enumerate(calls, start=1):
-                on_action(number, call.action)
-                found = await _apply(number, call, file.write, on_value)
-                if found is not None:
-                    fail(found)
-                    if found.type == qualified_name(InvalidInput):
-                        raise InvalidInput(found.message)
-                    break
-        finally:
+        with capture(on_record, level=log_level):
             started = time.perf_counter()
             try:
-                await close(instance)
-            except ProjectRaised as exc:
-                fail(_failure("close", None, exc, started))
-        return Outcome(status=status, failure=failure, path=file.path)
+                instance = await build(checked.component)
+            except (ProjectRaised, InvalidInput) as exc:
+                fail(_failure("build", None, exc, started))
+                if isinstance(exc, InvalidInput):
+                    raise
+                return Outcome(status=status, failure=failure, path=file.path)
+
+            try:
+                calls = []
+                for number, action in enumerate(checked.actions, start=1):
+                    started = time.perf_counter()
+                    try:
+                        calls.append(actions_module.prepare(instance, action))
+                    except (ProjectRaised, InvalidInput) as exc:
+                        fail(_failure("action", number, exc, started))
+                        if isinstance(exc, InvalidInput):
+                            raise
+                        return Outcome(status=status, failure=failure, path=file.path)
+                for number, call in enumerate(calls, start=1):
+                    on_action(number, call.action)
+                    current = number
+                    found = await _apply(number, call, file.write, on_value)
+                    if found is not None:
+                        fail(found)
+                        if found.type == qualified_name(InvalidInput):
+                            raise InvalidInput(found.message)
+                        break
+            finally:
+                current = None
+                started = time.perf_counter()
+                try:
+                    await close(instance)
+                except ProjectRaised as exc:
+                    fail(_failure("close", None, exc, started))
+            return Outcome(status=status, failure=failure, path=file.path)
     except (KeyboardInterrupt, asyncio.CancelledError):
         status, message = "interrupted", None
         raise
