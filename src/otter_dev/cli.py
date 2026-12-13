@@ -189,9 +189,9 @@ def _ended_status(path: Path) -> str:
 
 def _report(failure: Failure, component: str, show_traceback: bool) -> None:
     if failure.during == "build":
-        where = f"building {component}"
+        where = f"building {failure.id or component}"
     elif failure.during == "close":
-        where = f"closing what action {failure.action} built" if failure.action else f"closing {component}"
+        where = f"closing what action {failure.action} built" if failure.action else f"closing {failure.id or component}"
     else:
         where = f"in action {failure.action}"
     _note(f"error {where}: {failure.type}: {failure.message}")

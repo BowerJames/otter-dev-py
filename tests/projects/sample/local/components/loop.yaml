@@ -1,0 +1,7 @@
+component: sample_things:Loop
+config:
+  tools:
+    - !component
+      component: scratch.tools:stop_tool
+      config:
+        event: !component {id: abort, component: asyncio:Event}

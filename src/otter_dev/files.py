@@ -1,15 +1,16 @@
 """Reading component, action and scenario files, and the tags in them.
 
-A file is YAML, JSON or TOML, chosen by its suffix. Four tags mark values that aren't plain data:
+A file is YAML, JSON or TOML, chosen by its suffix. Five tags mark values that aren't plain data:
 
     !ref a:b:c                        a component in a file: a reference below the root, or a path
     !component {component, config}    a component written here
+    !shared ID                        the run's component with this id
     !env NAME                         the value of an environment variable
     !secret NAME                      the value of an environment variable that is never recorded
 
 In YAML they are tags; in every format (and in run files) a tag can also be written as a one-key
-mapping, `{"!ref": "a:b:c"}`. Reading gives plain data with a `Ref`, `Inline`, `Env` or `Secret`
-where each tag was.
+mapping, `{"!ref": "a:b:c"}`. Reading gives plain data with a `Ref`, `Inline`, `Shared`, `Env`
+or `Secret` where each tag was.
 
 A reference `a:b:c` is the file `<folder>/a/b/c.<suffix>`. A value with a `/` or a config suffix is
 a path instead: relative to the file it is written in, or (on the command line) to the working
@@ -34,6 +35,8 @@ __all__ = [
     "Inline",
     "Ref",
     "Secret",
+    "Shared",
+    "is_id",
     "is_path",
     "locate",
     "read_file",
@@ -56,6 +59,13 @@ class Inline:
 
 
 @dataclass(frozen=True)
+class Shared:
+    """`!shared`: the one component in the run with this id."""
+
+    id: str
+
+
+@dataclass(frozen=True)
 class Env:
     """`!env`: an environment variable's value, recorded."""
 
@@ -69,8 +79,14 @@ class Secret:
     name: str
 
 
-TAGS = ("!ref", "!component", "!env", "!secret")
+TAGS = ("!ref", "!component", "!shared", "!env", "!secret")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def is_id(value: object) -> bool:
+    """Whether `value` can be a component's id."""
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
 
 
 def _tag(tag: str, value: object, where: str) -> object:
@@ -79,12 +95,18 @@ def _tag(tag: str, value: object, where: str) -> object:
         if not isinstance(value, dict):
             raise InvalidInput(f"{where}: !component takes a mapping with `component` and `config`; to name a file use !ref")
         return Inline({str(key): item for key, item in value.items()})
+    if tag == "!shared" and isinstance(value, dict):
+        raise InvalidInput(f"{where}: !shared takes an id; to write a component with one use !component")
     if not isinstance(value, str):
         raise InvalidInput(f"{where}: {tag} takes a name, not {type(value).__name__}")
     if not value.strip():
         raise InvalidInput(f"{where}: {tag} needs a name")
     if tag == "!ref":
         return Ref(value.strip())
+    if tag == "!shared":
+        if not is_id(value.strip()):
+            raise InvalidInput(f"{where}: !shared {value!r} is not an id: use letters, digits, - and _")
+        return Shared(value.strip())
     if not _NAME.fullmatch(value.strip()):
         raise InvalidInput(f"{where}: {tag} {value!r} is not an environment variable name")
     return Env(value.strip()) if tag == "!env" else Secret(value.strip())

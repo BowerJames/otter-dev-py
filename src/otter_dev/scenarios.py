@@ -17,6 +17,7 @@ file. A string here can only name an action, so it needs no tag; `!ref` always m
 from pathlib import Path
 
 from otter_dev.actions import Action, load_action, parse_action
+from otter_dev.components import Components
 from otter_dev.errors import InvalidInput
 from otter_dev.files import Ref, locate, read_file
 from otter_dev.settings import display_path
@@ -30,7 +31,7 @@ def is_scenario(data: dict[str, object]) -> bool:
     return set(data) == {"actions"} and isinstance(data["actions"], list)
 
 
-def load_scenario(target: str, *, scenarios: Path, actions: Path, components: Path, cwd: Path) -> list[Action]:
+def load_scenario(target: str, *, scenarios: Path, actions: Path, components: Components, cwd: Path) -> list[Action]:
     """The actions of the scenario `target` names: a reference below `scenarios` or a path (from
     `cwd`)."""
     path = locate(target, folder=scenarios, relative_to=cwd, what="scenario")
@@ -47,7 +48,7 @@ def load_scenario(target: str, *, scenarios: Path, actions: Path, components: Pa
     ]
 
 
-def _step(step: object, *, origin: str, here: Path, actions: Path, components: Path) -> Action:
+def _step(step: object, *, origin: str, here: Path, actions: Path, components: Components) -> Action:
     if isinstance(step, str):
         try:
             return load_action(step, actions=actions, components=components, relative_to=here)

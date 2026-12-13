@@ -13,7 +13,7 @@ import pytest
 from pydantic import BaseModel, SecretStr
 
 from otter_dev.errors import InvalidInput, ProjectRaised
-from otter_dev.files import Env, Inline, Ref, Secret, locate, read_file
+from otter_dev.files import Env, Inline, Ref, Secret, Shared, locate, read_file
 from otter_dev.observe import observe
 from otter_dev.runs import parse_age
 from otter_dev.settings import recording, resolve_root
@@ -30,20 +30,20 @@ def write(path: Path, text: str) -> Path:
 
 
 def test_tags_in_each_format(tmp_path: Path) -> None:
-    expected = {"a": Ref("x:y"), "b": Inline({"component": "m:f", "config": {}}), "c": Env("HOME"), "d": Secret("KEY")}
+    expected = {"a": Ref("x:y"), "b": Inline({"component": "m:f", "config": {}}), "c": Env("HOME"), "d": Secret("KEY"), "e": Shared("x-1")}
     yaml_file = write(
         tmp_path / "c.yaml",
-        "a: !ref x:y\nb: !component {component: m:f, config: {}}\nc: !env HOME\nd: !secret KEY\n",
+        "a: !ref x:y\nb: !component {component: m:f, config: {}}\nc: !env HOME\nd: !secret KEY\ne: !shared x-1\n",
     )
     json_file = write(
         tmp_path / "c.json",
         '{"a": {"!ref": "x:y"}, "b": {"!component": {"component": "m:f", "config": {}}},'
-        ' "c": {"!env": "HOME"}, "d": {"!secret": "KEY"}}',
+        ' "c": {"!env": "HOME"}, "d": {"!secret": "KEY"}, "e": {"!shared": "x-1"}}',
     )
     toml_file = write(
         tmp_path / "c.toml",
         'a = {"!ref" = "x:y"}\nb = {"!component" = {component = "m:f", config = {}}}\n'
-        'c = {"!env" = "HOME"}\nd = {"!secret" = "KEY"}\n',
+        'c = {"!env" = "HOME"}\nd = {"!secret" = "KEY"}\ne = {"!shared" = "x-1"}\n',
     )
     for path in (yaml_file, json_file, toml_file):
         assert read_file(path) == expected, path
@@ -55,6 +55,8 @@ def test_tags_in_each_format(tmp_path: Path) -> None:
         ("a: !component m:f\n", "!component takes a mapping .* use !ref"),
         ("a: !ref\n", "line 1: !ref needs a name"),
         ("a: !env not-a-name\n", "!env"),
+        ("a: !shared x:y\n", "!shared 'x:y' is not an id"),
+        ("a: !shared {id: x, component: m:f}\n", "!shared takes an id; to write a component with one use !component"),
         ("a: !nope x\n", "could not determine a constructor"),
         ("a: [1\n", "invalid syntax"),
         ("- 1\n", "must be a mapping"),

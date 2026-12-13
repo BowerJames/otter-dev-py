@@ -8,7 +8,8 @@
 
 Each part of `method` must be public: a name with a leading underscore is refused, unless it is a
 dunder such as `__call__` (which calls the instance itself) or `__len__`. Tags work in `args` as in
-a component's config; a component there is built just before the action and closed after it.
+a component's config; a component there is built just before the action and closed after it, unless it
+has an id.
 
 Loading and checking the components in `args` happens with everything else, before the run.
 Matching `args` to the method needs the built instance, so `prepare` does that after building and
@@ -16,20 +17,23 @@ before any action runs.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import JsonValue
 
 from otter_dev.components import (
-    check_nested,
+    Components,
     build_within,
+    check_nested,
     check_value,
     close_all,
-    materialize,
+    contains_component,
     plain,
     resolve,
+    validate_built,
+    validate_star_built,
 )
 from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.files import locate, read_file
@@ -65,13 +69,13 @@ def is_action(data: dict[str, object]) -> bool:
     )
 
 
-def load_action(target: str, *, actions: Path, components: Path, relative_to: Path) -> Action:
+def load_action(target: str, *, actions: Path, components: Components, relative_to: Path) -> Action:
     """The action `target` names: a reference below `actions` or a path (from `relative_to`)."""
     path = locate(target, folder=actions, relative_to=relative_to, what="action")
     return parse_action(read_file(path), name=target, origin=str(display_path(path)), here=path.parent, components=components)
 
 
-def parse_action(data: dict[str, object], *, name: str | None, origin: str, here: Path, components: Path) -> Action:
+def parse_action(data: dict[str, object], *, name: str | None, origin: str, here: Path, components: Components) -> Action:
     """The action written as `data`, with its tags followed. Paths in `!ref` are relative to
     `here`; `origin` says where it is written, for error messages."""
     if unknown := sorted(set(data) - _KEYS):
@@ -97,8 +101,9 @@ def check(action: Action) -> None:
     check_nested(action.args)
 
 
-def to_record(action: Action) -> dict[str, JsonValue]:
-    return {"method": action.method, "args": plain(action.args)}
+def to_record(action: Action, written: set[str]) -> dict[str, JsonValue]:
+    """The action written out in full; `written` is as for a component's record."""
+    return {"method": action.method, "args": plain(action.args, written)}
 
 
 def _private(name: str) -> bool:
@@ -114,7 +119,10 @@ class Call:
     signature: Signature
     data: dict[str, object]
     deferred: dict[str, object] = field(default_factory=dict)
+    """Arguments that contain components: validated when those are built."""
     star: list[object] = field(default_factory=list)
+    """Extra positional arguments, for a `*args`; as loaded if they contain components."""
+    star_deferred: bool = False
 
 
 def public_methods(instance: object) -> list[str]:
@@ -145,7 +153,8 @@ def prepare(instance: object, action: Action) -> Call:
     signature = signature_of(target, f"{path}.{last}" if last != "__call__" else path)
     bound = signature.bind(action.args, where=action.origin)
     data, deferred = check_value(signature, bound, where=action.origin)
-    star = signature.validate_star([materialize(value, {}) for value in bound.star], where=action.origin)
+    star_deferred = contains_component(bound.star)
+    star = bound.star if star_deferred else validate_star_built(signature, bound.star, {}, where=action.origin)
     return Call(
         action=action,
         target=target,
@@ -153,6 +162,7 @@ def prepare(instance: object, action: Action) -> Call:
         data=data,
         deferred={name: bound.named[name] for name in deferred},
         star=star,
+        star_deferred=star_deferred,
     )
 
 
@@ -170,18 +180,21 @@ def _listing(holder: object) -> str:
     return f"methods {', '.join(methods)}" if methods else "no public methods"
 
 
-async def invoke(call: Call) -> tuple[object, list[object]]:
-    """Build the components in the arguments, check them, and call the method. Returns what it
-    returned (not yet observed) and the instances built for it, which the caller closes after
-    observing. If anything fails, those instances are closed here."""
-    built, instances = await build_within(call.deferred)
+async def invoke(call: Call, shared: Mapping[int, object]) -> tuple[object, list[object]]:
+    """Build the components in the arguments, check them, and call the method. `shared` holds the
+    instances of components with an id. Returns what the method returned (not yet observed) and the
+    instances built for it, which the caller closes after observing. If anything fails, those
+    instances are closed here."""
+    star = call.star
+    built, instances = await build_within([call.deferred, star if call.star_deferred else []], shared)
     try:
         arguments = dict(call.data)
         if call.deferred:
-            values = {name: materialize(value, built) for name, value in call.deferred.items()}
-            arguments.update(call.signature.validate(values, where=call.action.origin))
+            arguments.update(validate_built(call.signature, call.deferred, built, where=call.action.origin))
+        if call.star_deferred:
+            star = validate_star_built(call.signature, star, built, where=call.action.origin)
         try:
-            returned = call.signature.call(call.target, arguments, call.star)
+            returned = call.signature.call(call.target, arguments, star)
         except Exception as exc:
             raise ProjectRaised("action", exc) from exc
     except BaseException:

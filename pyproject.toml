@@ -49,7 +49,7 @@ layers = [
     "otter_dev.scenarios",
     "otter_dev.actions",
     "otter_dev.components",
-    "otter_dev.files | otter_dev.importing | otter_dev.logs | otter_dev.observe | otter_dev.values | otter_dev.signatures | otter_dev.runs",
+    "otter_dev.files | otter_dev.importing | otter_dev.logs | otter_dev.observe | otter_dev.values | otter_dev.sharing | otter_dev.signatures | otter_dev.runs",
     "otter_dev.records | otter_dev.settings",
     "otter_dev.errors",
 ]

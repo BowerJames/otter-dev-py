@@ -46,6 +46,8 @@ removes the sample's checked-in components, actions, scenarios and scratch code.
 - **Tags are otter-dev's business only.** They are resolved before the project is called and
   impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
   recorded).
+- **An id means one instance in a run**, however it is reached: `!shared`, or `!ref` to the file that
+  has it. Without one, every use builds afresh. Nothing more: no scopes, lifetimes or overrides.
 - **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
   (`-y` otherwise).
 
@@ -58,10 +60,11 @@ src/otter_dev/
 ├── cleaning.py     clean: which files in the root are otter-dev's, and removing them
 ├── scenarios.py    scenario files: a sequence of actions, expanded when loaded
 ├── actions.py      action files; matching a method and its arguments to the built instance
-├── components.py   component files, tags, importing factories, checking, building bottom-up
+├── components.py   component files, tags, ids, importing factories, checking, building bottom-up
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
 ├── importing.py    the import path: the project first, the root's scratch/ last
 ├── logs.py         capturing what the project logs, without changing how it logs
+├── sharing.py      keeping a shared instance the same object while arguments are checked
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
@@ -77,11 +80,13 @@ tests/
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean
 ├── test_scratch.py    code in the root's scratch/
+├── test_shared.py     components with an id
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
 import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
-components → files | importing | logs | observe | values | signatures | runs → records | settings → errors.
+components → files | importing | logs | observe | values | sharing |
+signatures | runs → records | settings → errors.
 Modules in one layer must not import each other.
 
 ## Conventions

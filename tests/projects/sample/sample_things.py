@@ -1,9 +1,10 @@
 """A small project for otter-dev's tests: plain Python that imports nothing from otter-dev."""
 
+import asyncio
 import logging
 import multiprocessing
 import threading
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol
@@ -12,6 +13,9 @@ from pydantic import BaseModel, SecretStr
 
 CLOSED: list[str] = []
 """What has been closed, in order, so tests can check clean-up."""
+
+BUILT: list[str] = []
+"""The Parts that have been built, in order."""
 
 
 class Counter:
@@ -179,3 +183,63 @@ class Executor:
         """In a new process, which has to import the tool's code for itself."""
         with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
             return pool.submit(self.tools[name].run, **arguments).result()
+
+
+class Loop:
+    """Calls its first tool on its second turn, and stops when it is told to."""
+
+    def __init__(self, tools: list[Tool]) -> None:
+        self.tools = tools
+
+    async def run(self, abort: asyncio.Event, turns: int = 4) -> AsyncIterator[str]:
+        for turn in range(1, turns + 1):
+            if abort.is_set():
+                yield "aborted"
+                return
+            yield f"turn {turn}"
+            if turn == 2:
+                self.tools[0].run()
+
+
+class Part:
+    """Holds whatever it is given, and can say which things are one object."""
+
+    def __init__(self, name: str = "part", uses: dict[str, object] | None = None) -> None:
+        self.name = name
+        self.uses = uses or {}
+        BUILT.append(name)
+
+    def same(self, first: str, second: str) -> bool:
+        return self.uses[first] is self.uses[second]
+
+    def uses_it(self, name: str, other: object) -> bool:
+        return self.uses[name] is other
+
+    def is_me(self, other: object) -> bool:
+        return self is other
+
+    def mark(self, other: "Part") -> int:
+        """How many times `other` has been marked."""
+        other.uses["marks"] = marks = int(str(other.uses.get("marks", 0))) + 1
+        return marks
+
+    def write(self, log: list[str], text: str) -> int:
+        log.append(text)
+        return len(log)
+
+    def write_all(self, *logs: list[str]) -> list[int]:
+        return [self.write(log, "all") for log in logs]
+
+    def count(self, log: Iterable[str]) -> int:
+        return len(list(log))
+
+    def join(self, logs: list[list[str]]) -> int:
+        return len(logs)
+
+    def freeze(self, log: tuple[str, ...]) -> int:
+        return len(log)
+
+    def close(self) -> None:
+        CLOSED.append(self.name)
+        if self.name == "unclosable":
+            raise OSError("cannot close")

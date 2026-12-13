@@ -53,7 +53,7 @@ config:                                    # the callable's arguments, by name
   api_key: !secret API_KEY                 # a secret one (recorded as its name only)
 ```
 
-- A component file has exactly `component` and `config`. Files may be YAML, JSON or TOML; in JSON
+- A component file has `component`, `config` and, to share it, an `id` ([below](#sharing-an-instance)). Files may be YAML, JSON or TOML; in JSON
   and TOML a tag is a one-key mapping, e.g. `{"!ref": "clients:default"}`.
 - A reference `a:b:c` is the file `<root>/components/a/b/c.<yaml|yml|json|toml>`. Anything with a
   `/` or a file suffix is a path instead, relative to the file it's written in (or, on the command
@@ -61,12 +61,48 @@ config:                                    # the callable's arguments, by name
 - `config` is checked against the callable's parameters and type hints with pydantic: unknown and
   missing names, and every value. Parameters whose type can't be checked at runtime (a Protocol
   that isn't `@runtime_checkable`, an unresolvable annotation) accept anything.
-- Each `!ref` and `!component` builds a fresh instance. A factory may be async.
+- Each `!ref` and `!component` builds a fresh instance, unless it has an `id`. A factory may be async.
 - `!env` and `!secret` both pass the variable's value as a plain string, whatever the parameter's
   type. The only difference is what the run file keeps: the value for `!env`, the name for
   `!secret`. otter-dev never inspects your types to decide what is secret; a value written
   directly in a file is recorded as written.
 - Environment variables come from the process as it is; otter-dev loads no `.env` file.
+
+## Sharing an instance
+
+Give a component an `id`, and a run has one instance of it, which everything that uses it shares.
+Here a tool is built with an event, and the action gives the same event to the agent the tool is
+part of:
+
+```yaml
+# local/components/agent.yaml
+component: mypackage.agent:agent
+config:
+  tools:
+    - !component
+      component: scratch.tools:stop_tool
+      config:
+        event: !component {id: abort, component: asyncio:Event}
+```
+
+```yaml
+# local/actions/run.yaml
+method: run
+args: {abort: !shared abort}
+```
+
+- `!shared ID` is the component with that id, wherever in the run it is written: the component, a
+  file it refers to, or an action. It can come before the place that has the id.
+- A component file can have an `id` too, next to `component` and `config`. Every `!ref` to it in a run
+  is then the same instance, so whether `!ref` shares is decided in the file it names.
+- An id is letters, digits, `-` and `_`, and belongs to one place. The same id written in two places
+  is an error; using one place twice (a file, or an action given twice) isn't.
+- The main component can have an id, for an action to be given the main component itself.
+- Components with an id are built before the main component, unless they need it, and closed after it,
+  in reverse. otter-dev closes each once, but can't stop your code from closing what it is given.
+- A plain list, dict, set or deque is copied when it is checked against a type hint such as
+  `list[str]`. A shared one is passed as itself where it is the whole argument; inside another value,
+  where it would be copied, it is an error.
 
 ## Scratch code
 
@@ -109,7 +145,8 @@ args:                         # by name (a mapping) or in order (a list)
 
 - `method` may be a dotted path (`tools.call`); every part must be public. Dunders are allowed,
   names with a leading underscore are not.
-- Tags work in `args` too. A component there is built just before its action and closed after it.
+- Tags work in `args` too. A component there is built just before its action and closed
+  after it, unless it has an `id`.
 
 ## Scenarios
 
@@ -149,7 +186,8 @@ line instead). stderr gets `[action n: ...]` markers, `[run: path]` when recordi
 `[run ok|error|interrupted: path]` when it ends. Behaviour over time is observed by repeating
 actions on the same instance (`-a step -a step -a step`).
 
-At the end the instance is closed: `aclose()` or `close()`, if it has one.
+At the end the instance is closed: `aclose()` or `close()`, if it has one. So are those with an `id`.
+A component nested in another, without one, is left for the other to close.
 
 ### Logs
 
@@ -207,13 +245,13 @@ come first and hold configs, never file names, so a run file describes its run o
 | `kind` | Fields |
 |---|---|
 | `run` | `id`, `started_at`, `actions` (how many) |
-| `component` | `component`, `config` (nested components inline as `{"!component": ...}`) |
+| `component` | `component`, `config` (nested components inline as `{"!component": ...}`, and one with an id as `{"!shared": ID}` after its first appearance), `id` |
 | `action` | `action`, `method`, `args` (one per action) |
 | `start` | `action`, `at` |
 | `log` | `action` (null while building or closing the component), `at`, `level`, `logger`, `message`, `traceback` |
 | `item` | `action`, `at`, `value`, `repr` (zero or more) |
 | `result` | `action`, `value`, `repr`, `items`, `duration_seconds` |
-| `error` | `during` (build, action or close), `action`, `type`, `message`, `traceback`, `duration_seconds` |
+| `error` | `during` (build, action or close), `action`, `id` (of the component being built or closed, if not the main one), `type`, `message`, `traceback`, `duration_seconds` |
 | `end` | `status` (ok, error or interrupted), `error`, `ended_at` |
 
 Values are written as JSON through pydantic (models, dataclasses, enums, dates, paths, ...); a

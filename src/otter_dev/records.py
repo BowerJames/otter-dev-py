@@ -1,7 +1,7 @@
 """The run file: `<root>/runs/<id>.jsonl`, one JSON object per line, each with a `kind`.
 
     run         id, started_at, and how many actions it has
-    component   the component (import path) and its config, written out in full
+    component   the component (import path), its id and its config, written out in full
     action      one per action, in order: method and args, written out in full
     start       an action starts
     log         something logged through Python's logging, in order with the lines around it
@@ -12,7 +12,8 @@
 
 The component and action lines come before anything is built or called, and hold configs, never
 file names: `!ref` is written as the `!component` it named, `!env` as its value, `!secret` as
-`{"!secret": NAME}`. A file without an `end` line belongs to a run still going, or one that died.
+`{"!secret": NAME}`. A component with an id is written out where it first appears, and as
+`{"!shared": ID}` after that. A file without an `end` line belongs to a run still going, or one that died.
 """
 
 from datetime import datetime
@@ -54,6 +55,7 @@ class ComponentRecord(_Line):
     kind: Literal["component"] = "component"
     component: str = Field(description="The factory, as an import path: module:attribute.")
     config: dict[str, JsonValue] = Field(description="Its arguments, written out in full.")
+    id: str | None = Field(default=None, description="Its id, if it has one.")
 
 
 class ActionRecord(_Line):
@@ -99,7 +101,10 @@ class ActionResult(_Line):
 class Failure(_Line):
     kind: Literal["error"] = "error"
     during: Literal["build", "action", "close"]
-    action: int | None = Field(ge=1, description="The action; null for the run's own component.")
+    action: int | None = Field(ge=1, description="The action; null while building or closing for the whole run.")
+    id: str | None = Field(
+        default=None, description="Which component with an id was being built or closed; null for the run's own."
+    )
     type: str = Field(description="The exception's type, qualified: module.Name.")
     message: str
     traceback: str | None = Field(default=None, description="Where the project's code raised it.")

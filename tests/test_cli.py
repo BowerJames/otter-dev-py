@@ -32,7 +32,7 @@ def test_the_run_file_records_starting_conditions_then_observations(project: Pat
     assert otter("run", "counter", "-a", "count-to-three").code == 0
     recorded = only_run(project)
     assert [line["kind"] for line in recorded] == ["run", "component", "action", "start", "item", "item", "item", "result", "end"]
-    assert recorded[1] == {"kind": "component", "component": "sample_things:Counter", "config": {"start": 10}}
+    assert recorded[1] == {"kind": "component", "component": "sample_things:Counter", "config": {"start": 10}, "id": None}
     assert recorded[2] == {"kind": "action", "action": 1, "method": "count_to", "args": [3]}
     assert recorded[7]["value"] == "counted to 13" and recorded[7]["items"] == 3
     assert recorded[-1]["status"] == "ok" and recorded[-1]["error"] is None

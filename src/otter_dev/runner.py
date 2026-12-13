@@ -5,10 +5,11 @@
 2. Check: import every factory, match configs to parameters, validate arguments without
    components. Mistakes stop here (InvalidInput), before anything is recorded.
 3. Record the starting conditions: the run, the component and the actions, written out in full.
-4. Build the component, bottom-up. Match every action to the built instance.
+4. Build the component, bottom-up, and around it every component with an id, each after those it
+   needs. Match every action to the built instance.
 5. Apply the actions in order, observing what each call returns (otter_dev.observe). Components
-   in an action's arguments are built just before it and closed after it.
-6. Close the instance, whatever happened.
+   in an action's arguments, unless they have an id, are built just before it and closed after it.
+6. Close the instances from 4, newest first, whatever happened.
 
 From 4 to 6, what is logged through Python's `logging` is recorded too, in order (otter_dev.logs).
 
@@ -25,7 +26,7 @@ import asyncio
 import logging
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +35,18 @@ from typing import Literal
 from pydantic import BaseModel, JsonValue
 
 from otter_dev import actions as actions_module
-from otter_dev.components import ComponentNode, build, check, close, close_all, load_component, parse_component, to_record
+from otter_dev.components import (
+    ComponentNode,
+    Components,
+    build,
+    check,
+    close,
+    close_all,
+    link,
+    load_component,
+    parse_component,
+    to_record,
+)
 from otter_dev.errors import InvalidInput, ProjectRaised, qualified_name
 from otter_dev.files import read_tags
 from otter_dev.logs import LogLevel, capture, describe
@@ -65,6 +77,8 @@ class Plan:
 
     component: ComponentNode
     actions: list[actions_module.Action]
+    order: list[ComponentNode]
+    """What to build for the whole run, in order: the component, and every one with an id."""
 
 
 @dataclass(frozen=True)
@@ -77,17 +91,18 @@ class Outcome:
 def plan(component: str, actions: Sequence[str], *, scenario: str | None = None, root: Root, cwd: Path) -> Plan:
     """Steps 1 and 2: load and check everything. The scenario's actions come before `actions`.
     Raises InvalidInput, or ProjectRaised if importing a factory's module raised."""
-    node = load_component(component, components=root.components, cwd=cwd)
+    components = Components(root.components)
+    node = load_component(component, components=components, cwd=cwd)
     loaded: list[actions_module.Action] = []
     if scenario is not None:
         loaded += load_scenario(
-            scenario, scenarios=root.scenarios, actions=root.actions, components=root.components, cwd=cwd
+            scenario, scenarios=root.scenarios, actions=root.actions, components=components, cwd=cwd
         )
     loaded += [
-        actions_module.load_action(each, actions=root.actions, components=root.components, relative_to=cwd)
+        actions_module.load_action(each, actions=root.actions, components=components, relative_to=cwd)
         for each in actions
     ]
-    return _checked(node, loaded)
+    return _checked(node, loaded, components)
 
 
 def plan_rerun(run_id: str, *, root: Root) -> Plan:
@@ -95,11 +110,12 @@ def plan_rerun(run_id: str, *, root: Root) -> Plan:
     stored = find_run(root.runs, run_id)
     component, actions = read_start(stored)
     origin = str(display_path(stored.path))
+    components = Components(root.components)
     node = parse_component(
-        {"component": component.component, "config": read_tags(component.config, origin)},
+        {"id": component.id, "component": component.component, "config": read_tags(component.config, origin)},
         origin=origin,
         here=root.runs,
-        components=root.components,
+        components=components,
     )
     loaded = [
         actions_module.parse_action(
@@ -107,18 +123,19 @@ def plan_rerun(run_id: str, *, root: Root) -> Plan:
             name=None,
             origin=f"{origin}, action {action.action}",
             here=root.runs,
-            components=root.components,
+            components=components,
         )
         for action in actions
     ]
-    return _checked(node, loaded)
+    return _checked(node, loaded, components)
 
 
-def _checked(node: ComponentNode, loaded: list[actions_module.Action]) -> Plan:
+def _checked(node: ComponentNode, loaded: list[actions_module.Action], components: Components) -> Plan:
+    order = link(components, node)
     check(node)
     for action in loaded:
         actions_module.check(action)
-    return Plan(component=node, actions=loaded)
+    return Plan(component=node, actions=loaded, order=order)
 
 
 async def run(
@@ -148,6 +165,9 @@ async def run(
             Logged(action=current, at=at, level=record.levelname, logger=record.name, message=text, traceback=error)
         )
 
+    def other(node: ComponentNode) -> str | None:
+        return None if node is checked.component else node.id
+
     def fail(found: Failure) -> None:
         nonlocal status, message, failure
         file.write(found)
@@ -158,25 +178,36 @@ async def run(
         file.write(RunStarted(id=file.id, started_at=datetime.now(UTC), actions=len(checked.actions)))
         if file.path is not None:
             on_start(file.path)
-        record = to_record(checked.component)
-        file.write(ComponentRecord(component=checked.component.target, config=_object(record["config"])))
+        ids: set[str] = set()
+        record = to_record(checked.component, ids)
+        file.write(
+            ComponentRecord(
+                component=checked.component.target, config=_object(record["config"]), id=checked.component.id
+            )
+        )
         for number, action in enumerate(checked.actions, start=1):
-            written = actions_module.to_record(action)
+            written = actions_module.to_record(action, ids)
             args = written["args"]
             assert isinstance(args, dict | list)
             file.write(ActionRecord(action=number, method=action.method, args=args))
 
         with capture(on_record, level=log_level):
-            started = time.perf_counter()
+            built: list[tuple[ComponentNode, object]] = []
+            shared: dict[int, object] = {}
             try:
-                instance = await build(checked.component)
-            except (ProjectRaised, InvalidInput) as exc:
-                fail(_failure("build", None, exc, started))
-                if isinstance(exc, InvalidInput):
-                    raise
-                return Outcome(status=status, failure=failure, path=file.path)
-
-            try:
+                for node in checked.order:
+                    started = time.perf_counter()
+                    try:
+                        made = await build(node, shared)
+                    except (ProjectRaised, InvalidInput) as exc:
+                        fail(_failure("build", None, exc, started, id=other(node)))
+                        if isinstance(exc, InvalidInput):
+                            raise
+                        return Outcome(status=status, failure=failure, path=file.path)
+                    built.append((node, made))
+                    if node.id is not None:
+                        shared[id(node)] = made
+                instance = next(made for node, made in built if node is checked.component)
                 calls = []
                 for number, action in enumerate(checked.actions, start=1):
                     started = time.perf_counter()
@@ -190,7 +221,7 @@ async def run(
                 for number, call in enumerate(calls, start=1):
                     on_action(number, call.action)
                     current = number
-                    found = await _apply(number, call, file.write, on_value)
+                    found = await _apply(number, call, shared, file.write, on_value)
                     if found is not None:
                         fail(found)
                         if found.type == qualified_name(InvalidInput):
@@ -198,11 +229,12 @@ async def run(
                         break
             finally:
                 current = None
-                started = time.perf_counter()
-                try:
-                    await close(instance)
-                except ProjectRaised as exc:
-                    fail(_failure("close", None, exc, started))
+                for node, made in reversed(built):
+                    started = time.perf_counter()
+                    try:
+                        await close(made)
+                    except ProjectRaised as exc:
+                        fail(_failure("close", None, exc, started, id=other(node)))
             return Outcome(status=status, failure=failure, path=file.path)
     except (KeyboardInterrupt, asyncio.CancelledError):
         status, message = "interrupted", None
@@ -221,6 +253,7 @@ async def run(
 async def _apply(
     number: int,
     call: actions_module.Call,
+    shared: Mapping[int, object],
     write: Callable[[BaseModel], None],
     on_value: Callable[[JsonValue, str | None], None],
 ) -> Failure | None:
@@ -238,7 +271,7 @@ async def _apply(
 
     instances: list[object] = []
     try:
-        returned, instances = await actions_module.invoke(call)
+        returned, instances = await actions_module.invoke(call, shared)
         result = await observe(returned, on_item)
     except (ProjectRaised, InvalidInput) as exc:
         await close_all(instances)
@@ -258,11 +291,19 @@ async def _apply(
     return None
 
 
-def _failure(during: Literal["build", "action", "close"], action: int | None, exc: ProjectRaised | InvalidInput, started: float) -> Failure:
+def _failure(
+    during: Literal["build", "action", "close"],
+    action: int | None,
+    exc: ProjectRaised | InvalidInput,
+    started: float,
+    *,
+    id: str | None = None,
+) -> Failure:
     if isinstance(exc, InvalidInput):
         return Failure(
             during=during,
             action=action,
+            id=id,
             type=qualified_name(InvalidInput),
             message=str(exc),
             duration_seconds=_since(started),
@@ -271,6 +312,7 @@ def _failure(during: Literal["build", "action", "close"], action: int | None, ex
     return Failure(
         during=during,
         action=action,
+        id=id,
         type=qualified_name(type(error)),
         message=str(error),
         traceback="".join(traceback.format_exception(error)),
