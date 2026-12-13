@@ -13,6 +13,7 @@ export type ScenarioDetail = Schemas["ScenarioDetail"];
 export type File = Schemas["File"];
 export type CleanUp = Schemas["CleanUp"];
 export type Kept = Schemas["Kept"];
+export type Started = Schemas["Started"];
 export type Deleted = Schemas["Deleted"];
 export type Setup = Schemas["Setup"];
 export type SetupComponent = Schemas["SetupComponent"];
@@ -106,6 +107,28 @@ export function useDelete() {
   });
 }
 
+/** Starts a run: of a scenario, or again of a run. It is there once this succeeds. */
+export function useStart(address: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => (await answer(await fetch(address, { method: "POST" }))) as Started,
+    onSettled: () => void client.invalidateQueries(),
+  });
+}
+
+export const runAddress = (scenario: string): string => `/api/scenarios/${encodeURIComponent(scenario)}/run`;
+export const rerunAddress = (run: Run): string => `/api/runs/${run.id}/rerun`;
+
+/** Asks a run to stop, as Ctrl-C does. It may take a while to, and can be asked again. */
+export function useStop(run: Run) {
+  return useMutation({
+    mutationFn: async () => {
+      const response = await fetch(`/api/runs/${run.id}/stop`, { method: "POST" });
+      if (!response.ok) await answer(response);
+    },
+  });
+}
+
 export interface Following {
   lines: Line[];
   /** There will be no more: the run ended, or its file was removed. */
@@ -115,6 +138,7 @@ export interface Following {
 /** The lines of a run, as they come. A dropped connection is picked up where it was by the browser. */
 export function useLines(id: string): Following {
   const [following, setFollowing] = useState<Following>({ lines: [], over: false });
+  const client = useQueryClient();
   useEffect(() => {
     setFollowing({ lines: [], over: false });
     const source = new EventSource(`/api/runs/${encodeURIComponent(id)}/lines`);
@@ -134,11 +158,12 @@ export function useLines(id: string): Following {
     source.addEventListener("over", () => {
       source.close();
       show(true);
+      void client.invalidateQueries(); // its status is elsewhere on the page
     });
     return () => {
       clearTimeout(timer);
       source.close();
     };
-  }, [id]);
+  }, [id, client]);
   return following;
 }

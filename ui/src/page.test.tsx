@@ -227,11 +227,80 @@ describe("the file", () => {
   });
 });
 
-describe("cleaning up", () => {
-  const run = (number: number): Run => ({
-    id: `${number}`.repeat(8), path: `local/runs/${number}.jsonl`, started_at: at, ended_at: at, status: "ok", may_be_running: false,
-    error: null, scenario: `s${number}`, set: {}, rerun_of: null, actions: 1, lines: 4,
+const run = (number: number): Run => ({
+  id: `${number}`.repeat(8), path: `local/runs/${number}.jsonl`, started_at: at, ended_at: at, status: "ok", may_be_running: false, can_stop: false,
+  error: null, scenario: `s${number}`, set: {}, rerun_of: null, actions: 1, lines: 4,
+});
+
+function openApp(address: string) {
+  vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[address]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+describe("running", () => {
+  /** A server with one scenario, whose runs are `runs`. `posted` gets each address that is posted to. */
+  function serve(runs: Run[], { recording = true, refuse }: { recording?: boolean; refuse?: string } = {}) {
+    const posted: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (init?.method === "POST") {
+        posted.push(url);
+        if (refuse) return reply({ detail: refuse }, 409);
+        if (url.endsWith("/stop")) return new Response(null, { status: 204 });
+        runs = [{ ...run(7), status: "running", ended_at: null, may_be_running: true, can_stop: true }, ...runs];
+        return reply({ id: runs[0]!.id });
+      }
+      if (url === "/api/project") return reply({ name: "p", path: "/p", root: "local", recording });
+      if (url.startsWith("/api/scenarios/")) {
+        return reply({ name: "a:b", path: "a/b.yaml", error: null, setup, files: [], runs, as_it_is: runs[0]?.id ?? null });
+      }
+      const found = runs.find(({ id }) => url.includes(id.slice(0, 8)));
+      return reply(found ? { run: found, setup, has_notes: false, setup_error: null, original: null, reruns: [] } : runs);
+    });
+    return posted;
+  }
+
+  it("runs a scenario where it is, and then offers to stop it", async () => {
+    const posted = serve([]);
+    openApp("/scenarios/a:b");
+    fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop now" }));
+    await vi.waitFor(() => expect(posted).toEqual(["/api/scenarios/a%3Ab/run", `/api/runs/${run(7).id}/stop`, `/api/runs/${run(7).id}/stop`]));
   });
+  it("reruns a run, and goes to the new one", async () => {
+    const posted = serve([run(1)]);
+    openApp("/runs/11111111");
+    fireEvent.click(await screen.findByRole("button", { name: "Rerun" }));
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("77777777");
+    expect(posted).toEqual([`/api/runs/${run(1).id}/rerun`]);
+  });
+  it("says why it didn't start", async () => {
+    serve([], { refuse: "cannot import 'x'" });
+    openApp("/scenarios/a:b");
+    fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not started: cannot import 'x'");
+    expect((screen.getByRole("button", { name: "Run" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("isn't offered when nothing would be recorded", async () => {
+    serve([run(1)], { recording: false });
+    openApp("/runs/11111111");
+    await screen.findByText(/Recording is off, so new/);
+    expect((screen.getByRole("button", { name: "Rerun" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("cleaning up", () => {
   const none = { paths: [], kept: [] };
 
   /** The page on a server that has `runs`, and keeps what it is asked to delete in `asked`. */
@@ -239,7 +308,6 @@ describe("cleaning up", () => {
     const asked: string[][] = [];
     const addresses: string[] = [];
     const paths = () => runs.map(({ path }) => path);
-    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       addresses.push(url);
       const found: CleanUp = {
@@ -257,14 +325,7 @@ describe("cleaning up", () => {
       }
       return new Response(JSON.stringify(body));
     });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[address]}>
-          <App />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    const client = openApp(address);
     return { asked, addresses, client, add: (more: Run) => (runs = [more, ...runs]) };
   }
 

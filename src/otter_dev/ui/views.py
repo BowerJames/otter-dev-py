@@ -1,7 +1,7 @@
 """The project's scenarios and runs as the page gets them (otter_dev.ui.models). No web code here."""
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -56,6 +56,8 @@ class Views:
     folder: Path
     """The project's folder: paths are shown from here."""
     recording: bool
+    can_stop: Callable[[str], bool] = lambda run_id: False
+    """Whether the run with this id was started from the page and is still going."""
 
     def project(self) -> Project:
         return Project(
@@ -234,6 +236,7 @@ class Views:
             ended_at=ended.ended_at if ended else None,
             status=ended.status if ended else "running",
             may_be_running=run.may_be_running(datetime.now(UTC)),
+            can_stop=ended is None and self.can_stop(started.id),
             error=ended.error if ended else None,
             scenario=started.scenario,
             set=started.set,

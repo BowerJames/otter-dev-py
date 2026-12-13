@@ -72,6 +72,7 @@ td.together { white-space: nowrap; }
 .button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.8rem; cursor: pointer; }
 .button:hover:not(:disabled) { border-color: currentColor; }
 .button:disabled { opacity: 0.5; cursor: default; }
+.button-go { color: var(--accent); font-weight: 600; }
 .button-ask { color: var(--bad); }
 .button-delete { color: light-dark(#ffffff, #2a0d0a); background: var(--bad); border-color: var(--bad); font-weight: 600; }
 .confirm { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }

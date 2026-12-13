@@ -338,6 +338,17 @@ What happened, and the notes beside it, are only put together if they are about 
 scenario, or a file it names, has changed since it was run, its page says so and shows no outcome until
 it is run again, and the older run's page has no notes.
 
+**Run** on a scenario's page and **Rerun** on a run's start `otter-dev run` and `otter-dev rerun`, each
+as a process of its own, so your code is always read anew. What happens appears as it does. While it is
+going the button is **Stop**, which does what Ctrl-C does: once, and what was built is closed; again, and
+that is stopped too. If a run can't start, the page says why, as the command would. Runs started here:
+
+- have the environment, and the working folder, that `otter-dev ui` was started with: restart it after
+  changing a variable;
+- aren't given `--set` or `--log-level`, for which there is the command;
+- don't show what your code prints, only what it logs;
+- are stopped when `otter-dev ui` is, but not when the page is closed.
+
 The **Clean up** page deletes runs (older than some days, all but the newest, those that failed, or
 every one) or everything, as `runs clean` and `clean` do and by the same rules. It lists what would go
 and what would be kept, and asks once. A single run can be deleted from its own page.
@@ -349,12 +360,12 @@ It needs `otter-dev[ui]` in place of `otter-dev`; every other command works with
 or the first free one after it, prints the address, opens a browser (`--no-open`: doesn't), and goes on
 until Ctrl-C, with exit code 0.
 
-- The files are all there is, and your code is never imported or run. So a scenario is shown even
-  if its code is broken or its environment variables aren't set. What can't be read is listed with the
-  reason.
-- It changes nothing except by deleting what you confirm.
-- Only this machine can open it, and no other website can read it or delete anything. Values are shown
-  as recorded; secrets by name only. To use it from another machine, forward the port over SSH.
+- The files are all there is, and showing them never imports or runs your code. So a scenario is
+  shown even if its code is broken or its environment variables aren't set. What can't be read is
+  listed with the reason.
+- It changes nothing except by deleting what you confirm, and by what your code does when you run it.
+- Only this machine can open it, and no other website can read it, delete or run anything. Values are
+  shown as recorded; secrets by name only. To use it from another machine, forward the port over SSH.
 
 ## Cleaning up
 

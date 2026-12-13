@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 __all__ = [
+    "Started",
     "Choice",
     "CleanUp",
     "Deleted",
@@ -86,6 +87,7 @@ class Run(_Model):
     ended_at: datetime | None
     status: RunStatus = Field(description="`running` if it has no end: it is still going, or it died.")
     may_be_running: bool
+    can_stop: bool = Field(description="Whether it was started from the page and is still going.")
     error: str | None
     scenario: str | None = Field(description="None for a run from before runs were scenarios.")
     set: dict[str, str]
@@ -103,6 +105,10 @@ class RunDetail(_Model):
     setup_error: str | None = Field(description="Why there is no setup, if it was recorded but can't be read.")
     original: Run | None = Field(description="The run it is a rerun of, if that is still there.")
     reruns: list[Run]
+
+
+class Started(_Model):
+    id: str = Field(description="The new run's.")
 
 
 class Kept(_Model):

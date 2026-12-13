@@ -68,7 +68,7 @@ name = "Layers of the ui"
 type = "layers"
 layers = [
     "otter_dev.ui.server | otter_dev.ui.browser",
-    "otter_dev.ui.views | otter_dev.ui.follow",
+    "otter_dev.ui.views | otter_dev.ui.follow | otter_dev.ui.launch",
     "otter_dev.ui.models",
 ]
 

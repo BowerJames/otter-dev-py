@@ -265,10 +265,11 @@ def ui(
     port: int | None = None,
     no_open: Annotated[bool, cyclopts.Parameter(name="--no-open")] = False,
 ) -> int:
-    """Look through scenarios and runs in a browser, until Ctrl-C. Needs `otter-dev[ui]`.
+    """Look through scenarios and runs in a browser, and run them, until Ctrl-C. Needs `otter-dev[ui]`.
 
     Only this machine can open the page. It shows scenarios and runs as they are, including runs
-    still going, and never runs your code.
+    still going. A run started from it is an `otter-dev run` or `rerun` of its own, and is stopped
+    when this is.
 
     Parameters
     ----------

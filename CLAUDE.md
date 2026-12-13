@@ -57,7 +57,8 @@ removes the sample's checked-in scenarios, components, actions and scratch code.
   through otter_dev.output, never with `print`.
 - **The ui shows what is there and keeps nothing.** Every request reads the files again through the same
   code as the commands, so what it shows is what otter-dev would do. It never imports or runs the
-  project's code (an import contract and a test hold it to that). It listens on 127.0.0.1 only and
+  project's code (an import contract and a test hold it to that): Run and Rerun start the command, as
+  a process of its own, and find the run by its id. It listens on 127.0.0.1 only and
   answers only to local names; everything recorded is drawn as text, never as HTML. All it changes is
   by deleting: only files it listed and was asked to delete, only those that `cleaning.look` says may
   go at that moment, and only for a request from its own page (the `Origin` check). Any other route that
@@ -90,6 +91,7 @@ src/otter_dev/
 │   ├── server.py   routes and who may ask; finding a port
 │   ├── views.py    scenarios and runs as the page gets them; no web code
 │   ├── models.py   what is sent; the page's types are generated from these
+│   ├── launch.py   runs started from the page: as processes, stopped with the server
 │   ├── follow.py   a run file's lines, and new ones as they are written
 │   ├── browser.py  opening the page
 │   └── static/     the built page: never edit, run scripts/build-ui.sh

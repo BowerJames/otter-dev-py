@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from otter_dev.settings import resolve_root
 from otter_dev.ui.follow import follow
+from otter_dev.ui.launch import Launcher, NotStarted
 from otter_dev.ui.server import create_app, listen
 from otter_dev.ui.views import Views
 from support import Otter, lines, only_run, run_files, run_id, write
@@ -31,6 +32,9 @@ actions:
   - {target: user, action: greet}
   - {target: made, call: go, args: [!id user, {n: 1}]}
 """
+
+
+PAGE = {"origin": "http://localhost:4747"}
 
 
 @pytest.fixture
@@ -324,10 +328,137 @@ def test_following_stops_with_the_file_or_the_server(tmp_path: Path) -> None:
     assert asyncio.run(asyncio.wait_for(read(remove=True), 5)) == 1
 
 
+# --- Starting and stopping -----------------------------------------------------------------
+
+SLOW = """
+import asyncio, pathlib, subprocess, sys, time
+print("printed on import")
+
+class Slow:
+    async def wait(self, seconds=60.0):
+        pathlib.Path("began").touch()
+        await asyncio.sleep(seconds)
+        return "done"
+    def block(self):
+        pathlib.Path("began").touch()
+        time.sleep(60)
+    def big(self):
+        for _ in range(2000):
+            print("x" * 200)
+        return "y" * 300_000
+    async def aclose(self):
+        pathlib.Path("closed").touch()
+"""
+
+
+def slow(project: Path, call: str) -> None:
+    write(project, "scratch/slow.py", SLOW)
+    write(project, "scenarios/slow.yaml", f"components: {{it: !component {{factory: 'scratch.slow:Slow'}}}}\nactions: [{{target: it, {call}}}]\n")
+
+
+def post(client: TestClient, path: str) -> Any:
+    response = client.post(path, headers=PAGE)
+    assert response.status_code in (200, 204), response.text
+    return response.json() if response.content else None
+
+
+def until(check: Callable[[], Any], seconds: float = 15) -> Any:
+    end = time.monotonic() + seconds
+    while not (found := check()):
+        assert time.monotonic() < end, "it never happened"
+        time.sleep(0.05)
+    return found
+
+
+def test_a_scenario_is_run_as_the_command_does(client: TestClient, project: Path, otter: Otter) -> None:
+    started = post(client, "/api/scenarios/count/run")["id"]
+    ended = until(lambda: (run := get(client, f"/api/runs/{started}")["run"])["status"] != "running" and run)
+    assert ended["status"] == "ok" and ended["scenario"] == "count" and ended["rerun_of"] is None and not ended["can_stop"]
+    otter("run", "count")
+    mine, theirs = ([line.get("value") for line in lines(file) if line["kind"] in ("item", "result")] for file in run_files(project))
+    assert mine == theirs
+
+    again = post(client, f"/api/runs/{started[:8]}/rerun")["id"]
+    assert get(client, f"/api/runs/{again}")["run"]["rerun_of"] == started
+
+
+def test_what_the_project_prints_is_no_trouble(client: TestClient, project: Path) -> None:
+    slow(project, "call: big")
+    started = post(client, "/api/scenarios/slow/run")["id"]
+    assert until(lambda: (run := get(client, f"/api/runs/{started}")["run"])["status"] != "running" and run)["status"] == "ok"
+
+
+def test_why_a_run_did_not_start(client: TestClient, project: Path) -> None:
+    write(project, "scratch/bad.py", "raise RuntimeError('not today')\n")
+    write(project, "scenarios/bad.yaml", "components: {it: !component {factory: 'scratch.bad:x'}}\n")
+    write(project, "scenarios/unset.yaml", "components: {it: !component {factory: 'sample_things:Counter', config: {start: !env UI_NOPE}}}\n")
+    for name, why in {"bad": "not today", "unset": "UI_NOPE is not set", "broken:without-components": "`components` must be"}.items():
+        response = client.post(f"/api/scenarios/{name}/run", headers=PAGE)
+        assert response.status_code == 409 and why in response.json()["detail"], response.text
+        assert not response.json()["detail"].startswith("error:")
+    assert client.post("/api/scenarios/gone/run", headers=PAGE).status_code == 404
+    assert client.post("/api/runs/00000000/rerun", headers=PAGE).status_code == 404
+    assert run_files(project) == []
+
+
+def test_a_name_is_never_taken_for_an_option(client: TestClient, project: Path) -> None:
+    write(project, "scenarios/--help.yaml", "components: {it: !ref counter}\n")
+    response = client.post("/api/scenarios/--help/run", headers=PAGE)
+    assert response.status_code == 409 and "'--help' is not valid" in response.json()["detail"]
+
+
+def test_a_run_is_stopped_and_closes_what_it_built(client: TestClient, project: Path) -> None:
+    slow(project, "call: wait")
+    started = post(client, "/api/scenarios/slow/run")["id"]
+    until((project / "began").exists)
+    assert get(client, f"/api/runs/{started}")["run"]["can_stop"]
+    post(client, f"/api/runs/{started}/stop")
+    ended = until(lambda: (run := get(client, f"/api/runs/{started}")["run"])["status"] != "running" and run)
+    assert ended["status"] == "interrupted" and not ended["can_stop"] and (project / "closed").exists()
+    post(client, f"/api/runs/{started}/stop")  # nothing left to stop
+
+
+def test_a_run_that_will_not_stop_is_asked_again(client: TestClient, project: Path) -> None:
+    slow(project, "call: block")
+    started = post(client, "/api/scenarios/slow/run")["id"]
+    until((project / "began").exists)
+    post(client, f"/api/runs/{started}/stop")
+    time.sleep(0.5)
+    assert get(client, f"/api/runs/{started}")["run"]["can_stop"]  # time.sleep doesn't let go
+    post(client, f"/api/runs/{started}/stop")
+    assert until(lambda: (run := get(client, f"/api/runs/{started}")["run"])["status"] != "running" and run)["status"] == "interrupted"
+
+
+def test_a_run_that_never_starts_is_given_up(project: Path) -> None:
+    write(project, "scratch/stuck.py", "import time\ntime.sleep(60)\n")
+    write(project, "scenarios/stuck.yaml", "components: {it: !component {factory: 'scratch.stuck:x'}}\n")
+
+    async def check() -> None:
+        launcher = Launcher(project, patience=1.5, grace=1)
+        with pytest.raises(NotStarted, match=r"after 1\.5 seconds"):
+            await launcher.start("run", "stuck")
+        await asyncio.wait_for(launcher.close(), 5)
+
+    asyncio.run(check())
+
+
+def test_the_runs_end_with_the_server(project: Path) -> None:
+    slow(project, "call: wait")
+    views = Views(root=resolve_root(project, {}), folder=project, recording=True)
+    with TestClient(create_app(views), base_url="http://localhost:4747") as client:
+        post(client, "/api/scenarios/slow/run")
+        until((project / "began").exists)
+    assert only_run(project)[-1]["status"] == "interrupted" and (project / "closed").exists()
+
+
+def test_nothing_is_run_when_it_would_not_be_recorded(project: Path) -> None:
+    views = Views(root=resolve_root(project, {}), folder=project, recording=False)
+    with TestClient(create_app(views), base_url="http://localhost:4747") as client:
+        response = client.post("/api/scenarios/count/run", headers=PAGE)
+    assert response.status_code == 409 and "recording is off" in response.json()["detail"]
+
+
 # --- Cleaning up ---------------------------------------------------------------------------
-
-PAGE = {"origin": "http://localhost:4747"}
-
 
 def past_run(project: Path, number: int, *, age: timedelta, status: str | None = "ok") -> str:
     """A run started `age` ago, without an end if `status` is None. Its path, as the page has it."""
@@ -403,11 +534,14 @@ def test_only_what_was_asked_for_and_may_go_is_deleted(client: TestClient, proje
 
 
 @pytest.mark.parametrize("origin", [None, "null", "https://elsewhere.test", "http://localhost:3000", "http://127.0.0.1:4747"])
-def test_no_other_site_can_delete(client: TestClient, project: Path, origin: str | None) -> None:
+def test_no_other_site_can_delete_or_run(client: TestClient, project: Path, origin: str | None) -> None:
     path = past_run(project, 1, age=timedelta(days=1))
     headers = {"origin": origin} if origin is not None else {}
     response = client.post("/api/delete", json={"paths": [path]}, headers=headers)
     assert response.status_code == 403 and (project / path).exists()
+    for address in ("/api/scenarios/count/run", "/api/runs/00000001/rerun", "/api/runs/00000001/stop"):
+        assert client.post(address, headers=headers).status_code == 403
+    assert len(run_files(project)) == 1
 
 
 def test_deleting_that_fails_says_so(client: TestClient, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:

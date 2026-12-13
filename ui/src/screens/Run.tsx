@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { useDelete, useLines, useRun, type RunDetail } from "../api/client";
+import { rerunAddress, useDelete, useLines, useRun, useStart, type RunDetail } from "../api/client";
 import { Confirm } from "../components/Confirm";
 import { Loaded } from "../components/Loaded";
 import { Parts } from "../components/Parts";
 import { RunTable, seconds } from "../components/RunTable";
+import { NotStarted, Start } from "../components/Start";
 import { Status } from "../components/Status";
 import { Steps } from "../components/Steps";
 import { duration, short, when } from "../words";
@@ -26,6 +27,7 @@ function Detail({ detail }: { detail: RunDetail }) {
   const following = useLines(run.id);
   const navigate = useNavigate();
   const removal = useDelete();
+  const start = useStart(rerunAddress(run));
   const [asking, setAsking] = useState(false);
   const remove = () =>
     removal.mutate([run.path], {
@@ -42,6 +44,14 @@ function Detail({ detail }: { detail: RunDetail }) {
           {run.scenario !== null ? <Link to={scenarioPath(run.scenario)}>{run.scenario}</Link> : "Run"}{" "}
           <span className="code quiet">{short(run.id)}</span> <Status run={run} />
         </h1>
+        <Start
+          label="Rerun"
+          title={`Run again what this ran, with the code as it is now, as otter-dev rerun ${short(run.id)} does`}
+          start={start}
+          onStarted={(id) => void navigate(`/runs/${short(id)}`)}
+          disabled={setup === null ? "What it ran isn't known" : undefined}
+          going={run.can_stop ? run : undefined}
+        />
         <Confirm
           what="this run"
           asking={asking}
@@ -51,6 +61,7 @@ function Detail({ detail }: { detail: RunDetail }) {
           disabled={run.may_be_running ? "It may still be running" : undefined}
         />
       </div>
+      <NotStarted start={start} />
       {kept && <p className="problem">Not deleted: {kept.reason}</p>}
       {setup?.about != null && <p className="about note">{setup.about}</p>}
       <p className="facts">

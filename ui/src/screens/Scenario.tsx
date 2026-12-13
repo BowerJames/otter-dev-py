@@ -1,10 +1,11 @@
 import { Link, useParams, useSearchParams } from "react-router";
 
-import { useLines, useScenario, type Run, type ScenarioDetail, type Setup } from "../api/client";
+import { runAddress, useLines, useScenario, useStart, type Run, type ScenarioDetail, type Setup } from "../api/client";
 import { Files } from "../components/Files";
 import { Loaded } from "../components/Loaded";
 import { Parts } from "../components/Parts";
 import { RunTable } from "../components/RunTable";
+import { NotStarted, Start } from "../components/Start";
 import { Status } from "../components/Status";
 import { Steps } from "../components/Steps";
 import { short } from "../words";
@@ -14,8 +15,7 @@ export function Scenario() {
   return (
     <>
       <title>{`${name} · otter-dev`}</title>
-      <h1>{name}</h1>
-      <Loaded query={useScenario(name)}>{(detail) => <Detail detail={detail} />}</Loaded>
+      <Loaded query={useScenario(name)}>{(detail) => <Detail key={name} detail={detail} />}</Loaded>
     </>
   );
 }
@@ -25,8 +25,21 @@ function Detail({ detail }: { detail: ScenarioDetail }) {
   const [search, setSearch] = useSearchParams();
   const asFile = !setup || search.get("show") === "file";
   const run = runs.find(({ id }) => id === as_it_is);
+  const start = useStart(runAddress(name));
   return (
     <>
+      <div className="heading">
+        <h1>{name}</h1>
+        <Start
+          label="Run"
+          title={`As otter-dev run ${name} does`}
+          start={start}
+          onStarted={() => setSearch({}, { replace: true })}
+          disabled={error !== null ? "It can't be run as it is" : undefined}
+          going={runs.find(({ can_stop }) => can_stop)}
+        />
+      </div>
+      <NotStarted start={start} />
       {setup?.about != null && <p className="about note">{setup.about}</p>}
       <p className="facts">
         <span className="code">{path}</span>
