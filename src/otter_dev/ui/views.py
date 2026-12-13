@@ -3,20 +3,27 @@
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from pydantic import JsonValue
 
+from otter_dev import cleaning
 from otter_dev.components import ComponentNode, EnvValue, ids_in, plain, variables_in
 from otter_dev.errors import InvalidInput
 from otter_dev.files import Inline, Ref, locate, read_file
 from otter_dev.notes import read_notes
-from otter_dev.runs import StoredRun, find_run, find_runs
+from otter_dev.runs import StoredRun, find_run, find_runs, select_runs, split_running
 from otter_dev.scenarios import Scenario, find_scenarios, load_recorded, load_scenario
 from otter_dev.settings import Root
 from otter_dev.ui.models import (
+    Choice,
+    CleanUp,
+    Deleted,
+    Everything,
+    Folder,
+    Kept,
     File,
     Link,
     Project,
@@ -131,6 +138,44 @@ class Views:
             return load_scenario(str(path), replace={}, root=self.root, cwd=self.folder), None
         except InvalidInput as exc:
             return None, str(exc)
+
+    def clean_up(self, *, older_than: timedelta, keep: int) -> CleanUp:
+        now = datetime.now(UTC)
+        runs = find_runs(self.root.runs)
+
+        def choice(selected: list[StoredRun]) -> Choice:
+            removable, running = split_running(selected, now=now)
+            return Choice(
+                paths=[self._path(run.path) for run in removable],
+                kept=[Kept(path=self._path(run.path), reason="may still be running") for run in running],
+            )
+
+        found = cleaning.look(self.root, now=now)
+        root = self.root
+        folders = [
+            Folder(path=self._path(folder), paths=[self._path(path) for path in found.removable if path.is_relative_to(folder)])
+            for folder in (root.scenarios, root.components, root.actions, root.runs, root.scratch)
+        ]
+        return CleanUp(
+            runs=[self._run(run) for run in runs],
+            older=choice(select_runs(runs, now=now, older_than=older_than, keep=None)),
+            beyond=choice(select_runs(runs, now=now, older_than=None, keep=keep)),
+            failed=choice([run for run in runs if run.status == "error"]),
+            every=choice(runs),
+            everything=Everything(folders=[folder for folder in folders if folder.paths], kept=self._kept(found)),
+        )
+
+    def delete(self, paths: Collection[str]) -> Deleted:
+        """Delete those of `paths` that `otter-dev clean` would. They are only compared with what is
+        there now, never opened, so one can't lead anywhere else."""
+        found = cleaning.look(self.root, now=datetime.now(UTC))
+        wanted = set(paths)
+        chosen = [path for path in found.removable if self._path(path) in wanted]
+        cleaning.remove(chosen, root=self.root)
+        return Deleted(count=len(chosen), kept=[each for each in self._kept(found) if each.path in wanted])
+
+    def _kept(self, found: cleaning.Contents) -> list[Kept]:
+        return [Kept(path=self._path(path), reason=reason) for path, reason in found.kept]
 
     def _notes_for(self, run: StoredRun) -> _Notes | None:
         """The notes of the scenario that `run` ran, if its file is still as it was then."""

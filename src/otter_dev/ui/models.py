@@ -6,6 +6,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 __all__ = [
+    "Choice",
+    "CleanUp",
+    "Deleted",
+    "Everything",
+    "Folder",
+    "Kept",
+    "ToDelete",
     "File",
     "Link",
     "Project",
@@ -96,6 +103,48 @@ class RunDetail(_Model):
     setup_error: str | None = Field(description="Why there is no setup, if it was recorded but can't be read.")
     original: Run | None = Field(description="The run it is a rerun of, if that is still there.")
     reruns: list[Run]
+
+
+class Kept(_Model):
+    path: str
+    reason: str
+
+
+class Choice(_Model):
+    """Runs to delete, by their paths."""
+
+    paths: list[str]
+    kept: list[Kept] = Field(description="Those it would be too, but that can't be deleted.")
+
+
+class Folder(_Model):
+    path: str
+    paths: list[str] = Field(description="The files in it to delete.")
+
+
+class Everything(_Model):
+    folders: list[Folder]
+    kept: list[Kept]
+
+
+class CleanUp(_Model):
+    """What could be deleted, for each way to say what should be."""
+
+    runs: list[Run] = Field(description="Every run, newest first.")
+    older: Choice = Field(description="Runs older than the days asked for.")
+    beyond: Choice = Field(description="All but as many of the newest runs as asked for.")
+    failed: Choice
+    every: Choice
+    everything: Everything
+
+
+class ToDelete(_Model):
+    paths: list[str] = Field(description="As `CleanUp` or a run has them. Any other is ignored.")
+
+
+class Deleted(_Model):
+    count: int
+    kept: list[Kept] = Field(description="Those of the paths that can't be deleted.")
 
 
 class ScenarioSummary(_Model):

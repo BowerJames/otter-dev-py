@@ -1,6 +1,7 @@
 import { Navigate, NavLink, Outlet, Route, Routes } from "react-router";
 
 import { useProject } from "./api/client";
+import { CleanUp } from "./screens/CleanUp";
 import { Run } from "./screens/Run";
 import { Runs } from "./screens/Runs";
 import { Scenario } from "./screens/Scenario";
@@ -15,6 +16,7 @@ export function App() {
         <Route path="scenarios/:name" element={<Scenario />} />
         <Route path="runs" element={<Runs />} />
         <Route path="runs/:id" element={<Run />} />
+        <Route path="clean-up" element={<CleanUp />} />
         <Route path="*" element={<p className="problem">There is nothing at this address.</p>} />
       </Route>
     </Routes>
@@ -29,6 +31,7 @@ function Frame() {
         <b title={project?.path}>{project?.name ?? "otter-dev"}</b>
         <NavLink to="/scenarios">Scenarios</NavLink>
         <NavLink to="/runs">Runs</NavLink>
+        <NavLink to="/clean-up">Clean up</NavLink>
         {project && <span className="quiet code right">{project.root}</span>}
       </nav>
       <main>

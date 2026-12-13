@@ -3,18 +3,20 @@
 Run files can hold anything the project's code returned or logged, so only this machine can reach
 the server (127.0.0.1), and it answers only requests addressed to it by a local name. Without that
 check, a website could reach it by pointing its own name at 127.0.0.1. No other site may read what it
-sends, as it never says so (CORS).
+sends, as it never says so (CORS). Any site can still send it something, unread, so it changes files
+only for a request that its own page made.
 """
 
 import errno
 import os
 import socket
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -24,13 +26,15 @@ from otter_dev.errors import InvalidInput
 from otter_dev.records import RunLine
 from otter_dev.runs import find_run
 from otter_dev.ui.follow import follow
-from otter_dev.ui.models import Project, Run, RunDetail, RunStatus, ScenarioDetail, ScenarioSummary
+from otter_dev.ui.models import CleanUp, Deleted, Project, Run, RunDetail, RunStatus, ScenarioDetail, ScenarioSummary, ToDelete
 from otter_dev.ui.views import Views
 
 __all__ = ["DEFAULT_PORT", "create_app", "listen", "serve"]
 
 DEFAULT_PORT = 4747
 _TRIES = 20
+_MOST = 100_000
+"""The most days, or runs to keep, that can be asked for."""
 _STATIC = Path(__file__).parent / "static"
 _HEADERS = [
     (b"content-security-policy", b"default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
@@ -71,6 +75,19 @@ def create_app(views: Views, *, stopping: Callable[[], bool] = lambda: False) ->
     ) -> list[Run]:
         return views.runs(scenario=scenario, component=component, status=status)
 
+    @app.get("/api/clean-up")
+    def clean_up(
+        older_than_days: Annotated[int, Query(ge=0, le=_MOST)] = 7, keep: Annotated[int, Query(ge=0, le=_MOST)] = 20
+    ) -> CleanUp:
+        return views.clean_up(older_than=timedelta(days=older_than_days), keep=keep)
+
+    @app.post("/api/delete", dependencies=[Depends(_from_the_page)])
+    def delete(body: ToDelete) -> Deleted:
+        try:
+            return views.delete(body.paths)
+        except OSError as exc:
+            raise HTTPException(500, f"not everything could be deleted: {exc}") from exc
+
     @app.get("/api/runs/{run_id}")
     def run(run_id: str) -> RunDetail:
         return views.run(run_id)
@@ -104,6 +121,12 @@ def create_app(views: Views, *, stopping: Callable[[], bool] = lambda: False) ->
         return FileResponse(_STATIC / "index.html")
 
     return app
+
+
+def _from_the_page(request: Request, origin: Annotated[str | None, Header()] = None) -> None:
+    """A browser says which site a POST is from, and doesn't let the site choose."""
+    if origin != f"http://{request.headers.get('host')}":
+        raise HTTPException(403, "only the page itself can do this")
 
 
 class _Headers:

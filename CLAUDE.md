@@ -58,7 +58,10 @@ removes the sample's checked-in scenarios, components, actions and scratch code.
 - **The ui shows what is there and keeps nothing.** Every request reads the files again through the same
   code as the commands, so what it shows is what otter-dev would do. It never imports or runs the
   project's code (an import contract and a test hold it to that). It listens on 127.0.0.1 only and
-  answers only to local names; everything recorded is drawn as text, never as HTML.
+  answers only to local names; everything recorded is drawn as text, never as HTML. All it changes is
+  by deleting: only files it listed and was asked to delete, only those that `cleaning.look` says may
+  go at that moment, and only for a request from its own page (the `Origin` check). Any other route that
+  changes something needs that check too.
 - **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
   (`-y` otherwise).
 

@@ -1,6 +1,8 @@
-import { Link, useParams } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 
-import { useLines, useRun, type RunDetail } from "../api/client";
+import { useDelete, useLines, useRun, type RunDetail } from "../api/client";
+import { Confirm } from "../components/Confirm";
 import { Loaded } from "../components/Loaded";
 import { Parts } from "../components/Parts";
 import { RunTable, seconds } from "../components/RunTable";
@@ -22,12 +24,34 @@ export function Run() {
 function Detail({ detail }: { detail: RunDetail }) {
   const { run, setup, has_notes, setup_error, original, reruns } = detail;
   const following = useLines(run.id);
+  const navigate = useNavigate();
+  const removal = useDelete();
+  const [asking, setAsking] = useState(false);
+  const remove = () =>
+    removal.mutate([run.path], {
+      onSuccess: ({ kept: [kept] }) => {
+        setAsking(false);
+        if (!kept) void navigate("/runs", { replace: true });
+      },
+    });
+  const kept = removal.data?.kept[0];
   return (
     <>
-      <h1>
-        {run.scenario !== null ? <Link to={scenarioPath(run.scenario)}>{run.scenario}</Link> : "Run"}{" "}
-        <span className="code quiet">{short(run.id)}</span> <Status run={run} />
-      </h1>
+      <div className="heading">
+        <h1>
+          {run.scenario !== null ? <Link to={scenarioPath(run.scenario)}>{run.scenario}</Link> : "Run"}{" "}
+          <span className="code quiet">{short(run.id)}</span> <Status run={run} />
+        </h1>
+        <Confirm
+          what="this run"
+          asking={asking}
+          onAsk={setAsking}
+          onYes={remove}
+          removal={removal}
+          disabled={run.may_be_running ? "It may still be running" : undefined}
+        />
+      </div>
+      {kept && <p className="problem">Not deleted: {kept.reason}</p>}
       {setup?.about != null && <p className="about note">{setup.about}</p>}
       <p className="facts">
         <span title={run.started_at}>{when(run.started_at)}</span>

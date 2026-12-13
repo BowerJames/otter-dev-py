@@ -69,6 +69,28 @@ td.together { white-space: nowrap; }
 .tabs button { font: inherit; color: var(--quiet); background: none; border: 0; padding: 0.3rem 0; cursor: pointer; }
 .tabs button[aria-pressed="true"] { color: var(--text); box-shadow: 0 1px 0 var(--accent), 0 2px 0 var(--accent); }
 
+.button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.8rem; cursor: pointer; }
+.button:hover:not(:disabled) { border-color: currentColor; }
+.button:disabled { opacity: 0.5; cursor: default; }
+.button-ask { color: var(--bad); }
+.button-delete { color: light-dark(#ffffff, #2a0d0a); background: var(--bad); border-color: var(--bad); font-weight: 600; }
+.confirm { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+
+.choices { display: grid; gap: 0.4rem; max-width: 40rem; }
+.choice { display: flex; gap: 1rem; justify-content: space-between; align-items: baseline; }
+.choice:last-child { border-top: 1px solid var(--line); padding-top: 0.5rem; margin-top: 0.2rem; }
+.choice > .quiet { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.choice [type="radio"] { accent-color: var(--accent); margin: 0 0.4rem 0 0; }
+.choice [type="number"] { width: 5rem; padding: 0.05rem 0.4rem; }
+.deleting { max-height: 55vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+.deleting > * { padding: 0.4rem 0.8rem; }
+.deleting > * + * { border-top: 1px solid var(--line); }
+.deleting-run { display: flex; gap: 0.8rem; align-items: baseline; }
+.deleting ul, .kept ul { margin: 0.2rem 0 0.2rem 1.1rem; }
+.kept { margin-top: 0.8rem; }
+.foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; background: var(--ground); border-top: 1px solid var(--line); margin-top: 1rem; padding: 0.7rem 0; }
+.done { background: var(--lit); border-radius: 6px; padding: 0.5rem 0.8rem; overflow-wrap: anywhere; }
+
 .columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
 .columns > :last-child { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding-bottom: 1rem; }
 .columns h2 { margin-top: 0; }

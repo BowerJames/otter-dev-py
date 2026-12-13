@@ -72,6 +72,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/clean-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Clean Up */
+        get: operations["clean_up_api_clean_up_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete */
+        post: operations["delete_api_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -177,6 +211,54 @@ export interface components {
              */
             at: string;
         };
+        /**
+         * Choice
+         * @description Runs to delete, by their paths.
+         */
+        Choice: {
+            /** Paths */
+            paths: string[];
+            /**
+             * Kept
+             * @description Those it would be too, but that can't be deleted.
+             */
+            kept: components["schemas"]["Kept"][];
+        };
+        /**
+         * CleanUp
+         * @description What could be deleted, for each way to say what should be.
+         */
+        CleanUp: {
+            /**
+             * Runs
+             * @description Every run, newest first.
+             */
+            runs: components["schemas"]["Run"][];
+            /** @description Runs older than the days asked for. */
+            older: components["schemas"]["Choice"];
+            /** @description All but as many of the newest runs as asked for. */
+            beyond: components["schemas"]["Choice"];
+            failed: components["schemas"]["Choice"];
+            every: components["schemas"]["Choice"];
+            everything: components["schemas"]["Everything"];
+        };
+        /** Deleted */
+        Deleted: {
+            /** Count */
+            count: number;
+            /**
+             * Kept
+             * @description Those of the paths that can't be deleted.
+             */
+            kept: components["schemas"]["Kept"][];
+        };
+        /** Everything */
+        Everything: {
+            /** Folders */
+            folders: components["schemas"]["Folder"][];
+            /** Kept */
+            kept: components["schemas"]["Kept"][];
+        };
         /** Failure */
         Failure: {
             /**
@@ -223,6 +305,16 @@ export interface components {
             /** Links */
             links: components["schemas"]["Link"][];
         };
+        /** Folder */
+        Folder: {
+            /** Path */
+            path: string;
+            /**
+             * Paths
+             * @description The files in it to delete.
+             */
+            paths: string[];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -251,6 +343,13 @@ export interface components {
             repr?: string | null;
         };
         JsonValue: unknown;
+        /** Kept */
+        Kept: {
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string;
+        };
         /**
          * Link
          * @description Where a file names another one.
@@ -569,6 +668,14 @@ export interface components {
              */
             note: string | null;
         };
+        /** ToDelete */
+        ToDelete: {
+            /**
+             * Paths
+             * @description As `CleanUp` or a run has them. Any other is ignored.
+             */
+            paths: string[];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -702,6 +809,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clean_up_api_clean_up_get: {
+        parameters: {
+            query?: {
+                older_than_days?: number;
+                keep?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanUp"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_api_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deleted"];
                 };
             };
             /** @description Validation Error */

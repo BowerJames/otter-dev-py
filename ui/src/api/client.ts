@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { parse } from "./exact";
@@ -11,6 +11,9 @@ export type RunDetail = Schemas["RunDetail"];
 export type ScenarioSummary = Schemas["ScenarioSummary"];
 export type ScenarioDetail = Schemas["ScenarioDetail"];
 export type File = Schemas["File"];
+export type CleanUp = Schemas["CleanUp"];
+export type Kept = Schemas["Kept"];
+export type Deleted = Schemas["Deleted"];
 export type Setup = Schemas["Setup"];
 export type SetupComponent = Schemas["SetupComponent"];
 export type SetupAction = Schemas["SetupAction"];
@@ -21,15 +24,18 @@ export type Line = Exclude<
 export type Logged = Schemas["Logged"];
 export type Failure = Schemas["Failure"];
 
-type Json<P extends keyof paths> = paths[P]["get"]["responses"][200]["content"] extends { "application/json": infer T } ? T : never;
+type Json<P extends keyof paths> = paths[P]["get"] extends { responses: { 200: { content: { "application/json": infer T } } } } ? T : never;
 
 /** The server answered, and the answer was no: what was asked for isn't there. */
 export class Refused extends Error {}
 
 async function get<P extends keyof paths>(_route: P, address: string, signal: AbortSignal): Promise<Json<P>> {
-  const response = await fetch(address, { signal });
+  return (await answer(await fetch(address, { signal }))) as Json<P>;
+}
+
+async function answer(response: Response): Promise<unknown> {
   const body = parse(await response.text());
-  if (response.ok) return body as Json<P>;
+  if (response.ok) return body;
   const detail = (body as { detail?: unknown } | null)?.detail;
   throw new Refused(typeof detail === "string" ? detail : `the server answered ${response.status}`);
 }
@@ -76,6 +82,27 @@ export function useRun(id: string) {
     queryKey: ["run", id],
     queryFn: ({ signal }) => get("/api/runs/{run_id}", `/api/runs/${encodeURIComponent(id)}`, signal),
     refetchInterval: EVERY,
+  });
+}
+
+export function useCleanUp(days: number, keep: number) {
+  return useQuery({
+    queryKey: ["clean-up", days, keep],
+    queryFn: ({ signal }) => get("/api/clean-up", `/api/clean-up?older_than_days=${days}&keep=${keep}`, signal),
+    refetchInterval: EVERY,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Deletes files by their paths. However it goes, everything shown is read again. */
+export function useDelete() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (paths: string[]) => {
+      const request = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths }) };
+      return (await answer(await fetch("/api/delete", request))) as Deleted;
+    },
+    onSettled: () => void client.invalidateQueries(), // not waited for: a deleted run's page is to be left first
   });
 }
 

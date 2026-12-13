@@ -1,7 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { File, Line, Setup } from "./api/client";
+import { App } from "./App";
+import type { CleanUp, File, Line, Run, Setup } from "./api/client";
 import { Exact, parse } from "./api/exact";
 import { Files } from "./components/Files";
 import { Parts } from "./components/Parts";
@@ -11,7 +14,10 @@ import { parts } from "./parts";
 import { stages } from "./timeline";
 import { duration } from "./words";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const at = "2026-12-13T18:05:12Z";
 const item = (action: number, value: unknown): Line => ({ kind: "item", action, at, value });
@@ -218,6 +224,105 @@ describe("the file", () => {
     fireEvent.click(screen.getAllByRole("button")[0]!);
     expect(container.textContent).toContain("factory: a:b");
     expect(screen.getAllByRole("button")).toHaveLength(2); // one that names itself doesn't open forever
+  });
+});
+
+describe("cleaning up", () => {
+  const run = (number: number): Run => ({
+    id: `${number}`.repeat(8), path: `local/runs/${number}.jsonl`, started_at: at, ended_at: at, status: "ok", may_be_running: false,
+    error: null, scenario: `s${number}`, set: {}, rerun_of: null, actions: 1, lines: 4,
+  });
+  const none = { paths: [], kept: [] };
+
+  /** The page on a server that has `runs`, and keeps what it is asked to delete in `asked`. */
+  function open(address: string, runs: Run[], refuse?: string) {
+    const asked: string[][] = [];
+    const addresses: string[] = [];
+    const paths = () => runs.map(({ path }) => path);
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      addresses.push(url);
+      const found: CleanUp = {
+        runs, older: { paths: paths().slice(1), kept: [] }, beyond: none, failed: none, every: { paths: paths(), kept: [{ path: "local/runs/9.jsonl", reason: "may still be running" }] },
+        everything: { folders: [{ path: "local/scenarios", paths: ["local/scenarios/a/b.yaml"] }, { path: "local/runs", paths: paths() }], kept: [] },
+      };
+      let body: unknown = url.startsWith("/api/clean-up") ? found : url === "/api/project" ? { name: "p", path: "/p", root: "local", recording: true } : runs;
+      if (url.startsWith("/api/runs/")) body = { run: runs[0], setup: null, has_notes: false, setup_error: null, original: null, reruns: [] };
+      if (init?.method === "POST") {
+        if (refuse) return new Response(JSON.stringify({ detail: refuse }), { status: 500 });
+        const wanted = (JSON.parse(String(init.body)) as { paths: string[] }).paths;
+        asked.push(wanted);
+        runs = runs.filter(({ path }) => !wanted.includes(path));
+        body = { count: wanted.length, kept: [] };
+      }
+      return new Response(JSON.stringify(body));
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[address]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { asked, addresses, client, add: (more: Run) => (runs = [more, ...runs]) };
+  }
+
+  it("deletes what is listed, after asking once", async () => {
+    const { asked } = open("/clean-up", [run(1), run(2), run(3)]);
+    fireEvent.click(await screen.findByText("Delete 2 runs…"));
+    expect(asked).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByText("Delete 2 runs…"));
+    fireEvent.click(screen.getByText("Delete 2 runs"));
+    expect(await screen.findByText("Deleted 2 runs.")).toBeTruthy();
+    expect(asked).toEqual([["local/runs/2.jsonl", "local/runs/3.jsonl"]]);
+    expect(await screen.findByText("Nothing to delete")).toBeTruthy();
+  });
+  it("deletes no more than was listed when it asked", async () => {
+    const { asked, client, add } = open("/clean-up", [run(1), run(2)]);
+    fireEvent.click(await screen.findByLabelText("Every run"));
+    expect(screen.getByText("1 file would be kept")).toBeTruthy();
+    fireEvent.click(screen.getByText("Delete 2 runs…"));
+    add(run(3));
+    await client.invalidateQueries();
+    fireEvent.click(await screen.findByText("Delete 2 runs"));
+    await screen.findByText("Deleted 2 runs.");
+    expect(asked).toEqual([["local/runs/1.jsonl", "local/runs/2.jsonl"]]);
+  });
+  it("stops asking when something else is chosen", async () => {
+    const { asked } = open("/clean-up", [run(1), run(2)]);
+    fireEvent.click(await screen.findByText("Delete 1 run…"));
+    fireEvent.click(screen.getByLabelText(/^Everything/));
+    expect(screen.queryByText("Cancel")).toBeNull();
+    fireEvent.click(screen.getByText("Delete 3 files…"));
+    fireEvent.click(screen.getByText("Delete 3 files"));
+    await screen.findByText("Deleted 3 files.");
+    expect(asked[0]).toEqual(["local/scenarios/a/b.yaml", "local/runs/1.jsonl", "local/runs/2.jsonl"]);
+  });
+  it("offers nothing for a number that isn't one", async () => {
+    const { addresses } = open("/clean-up", [run(1), run(2)]);
+    const days = await screen.findByLabelText("Days");
+    fireEvent.change(days, { target: { value: "" } });
+    expect(screen.queryByText(/^Delete/)).toBeNull();
+    fireEvent.change(days, { target: { value: "30" } });
+    expect((screen.getByText(/^Delete/) as HTMLButtonElement).disabled).toBe(true); // what is listed is still for 7
+    await vi.waitFor(() => expect((screen.getByText(/^Delete/) as HTMLButtonElement).disabled).toBe(false));
+    expect(addresses).toContain("/api/clean-up?older_than_days=30&keep=20");
+  });
+  it("says why when it fails", async () => {
+    open("/clean-up", [run(1), run(2)], "not everything could be deleted: no permission");
+    fireEvent.click(await screen.findByText("Delete 1 run…"));
+    fireEvent.click(screen.getByText("Delete 1 run"));
+    expect((await screen.findByRole("alert")).textContent).toContain("no permission");
+  });
+  it("deletes a run from its own page, and leaves it", async () => {
+    const { asked } = open("/runs/11111111", [run(1), run(2)]);
+    fireEvent.click(await screen.findByText("Delete this run…"));
+    fireEvent.click(screen.getByText("Delete this run"));
+    expect(await screen.findByRole("heading", { name: "Runs" })).toBeTruthy();
+    expect(asked).toEqual([["local/runs/1.jsonl"]]);
   });
 });
 

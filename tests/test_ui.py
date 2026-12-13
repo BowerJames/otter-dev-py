@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -321,6 +322,103 @@ def test_following_stops_with_the_file_or_the_server(tmp_path: Path) -> None:
     assert asyncio.run(asyncio.wait_for(read(remove=False), 5)) == 1
     stop = False
     assert asyncio.run(asyncio.wait_for(read(remove=True), 5)) == 1
+
+
+# --- Cleaning up ---------------------------------------------------------------------------
+
+PAGE = {"origin": "http://localhost:4747"}
+
+
+def past_run(project: Path, number: int, *, age: timedelta, status: str | None = "ok") -> str:
+    """A run started `age` ago, without an end if `status` is None. Its path, as the page has it."""
+    id = f"{number:08d}-0000-4000-8000-000000000000"
+    at = datetime.now(UTC) - age
+    lines = [{"kind": "run", "id": id, "started_at": at.isoformat(), "scenario": "count"}]
+    if status is not None:
+        error = "it broke" if status == "error" else None
+        lines.append({"kind": "end", "status": status, "ended_at": at.isoformat(), "error": error})  # type: ignore[dict-item]  # None is fine in JSON
+    path = write(project, f"runs/count_{at:%Y%m%d%H%M%S}000_{id[:8]}.jsonl", "".join(json.dumps(line) + "\n" for line in lines))
+    return path.relative_to(project).as_posix()
+
+
+def delete(client: TestClient, *paths: str) -> Any:
+    response = client.post("/api/delete", json={"paths": paths}, headers=PAGE)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_what_each_choice_would_delete(client: TestClient, project: Path) -> None:
+    going = past_run(project, 1, age=timedelta(minutes=5), status=None)
+    failed = past_run(project, 2, age=timedelta(days=3), status="error")
+    old = past_run(project, 3, age=timedelta(days=8))
+    died = past_run(project, 4, age=timedelta(days=9), status=None)
+    found = get(client, "/api/clean-up")
+    assert [run["path"] for run in found["runs"]] == [going, failed, old, died]
+    kept = [{"path": going, "reason": "may still be running"}]
+    assert found["older"] == {"paths": [old, died], "kept": []}
+    assert found["beyond"] == {"paths": [], "kept": []}
+    assert found["failed"] == {"paths": [failed], "kept": []}
+    assert found["every"] == {"paths": [failed, old, died], "kept": kept}
+    assert get(client, "/api/clean-up?older_than_days=2")["older"]["paths"] == [failed, old, died]
+    assert get(client, "/api/clean-up?keep=3")["beyond"]["paths"] == [died]
+    assert get(client, "/api/clean-up?keep=0")["beyond"] == found["every"]
+    for wrong in ("older_than_days=-1", "keep=x", "older_than_days=99999999999"):
+        assert client.get(f"/api/clean-up?{wrong}").status_code == 422
+
+
+def test_everything_is_what_the_command_would_remove(client: TestClient, project: Path, otter: Otter) -> None:
+    past_run(project, 1, age=timedelta(days=1))
+    going = past_run(project, 2, age=timedelta(minutes=5), status=None)
+    write(project, "components/notes.txt", "mine")
+    told = otter("clean", "--dry-run")
+    found = get(client, "/api/clean-up")["everything"]
+    paths = [path for folder in found["folders"] for path in folder["paths"]]
+    removed = [line.removeprefix("would remove: ") for line in (told.out + told.err).splitlines() if line.startswith("would remove: ")]
+    assert sorted(paths) == sorted(removed) and paths
+    assert [folder["path"] for folder in found["folders"]] == [f"local/{name}" for name in ("scenarios", "components", "actions", "runs", "scratch")]
+    assert {"path": going, "reason": "may still be running"} in found["kept"]
+
+    assert delete(client, *paths) == {"count": len(paths), "kept": []}
+    left = get(client, "/api/clean-up")["everything"]
+    assert left == {"folders": [], "kept": found["kept"]}
+    assert (project / "local/components/notes.txt").read_text() == "mine"
+    assert get(client, "/api/scenarios") == [] or all(each["error"] for each in get(client, "/api/scenarios"))
+
+
+def test_only_what_was_asked_for_and_may_go_is_deleted(client: TestClient, project: Path) -> None:
+    one, other = (past_run(project, number, age=timedelta(days=number)) for number in (1, 2))
+    going = past_run(project, 3, age=timedelta(minutes=1), status=None)
+    mine = write(project, "components/notes.txt", "mine")
+    outside = project / "pyproject.toml"
+    odd = ["pyproject.toml", str(outside), "local/runs/../../pyproject.toml", "local/runs", "", "local/runs/gone.jsonl"]
+    found = delete(client, one, one, going, "local/components/notes.txt", *odd)
+    assert found["count"] == 1
+    assert {each["path"]: each["reason"] for each in found["kept"]} == {
+        going: "may still be running",
+        "local/components/notes.txt": "not a component file",
+    }
+    assert not (project / one).exists()
+    assert all(path.exists() for path in (project / other, project / going, mine, outside))
+    assert delete(client, one) == {"count": 0, "kept": []}  # already gone
+
+
+@pytest.mark.parametrize("origin", [None, "null", "https://elsewhere.test", "http://localhost:3000", "http://127.0.0.1:4747"])
+def test_no_other_site_can_delete(client: TestClient, project: Path, origin: str | None) -> None:
+    path = past_run(project, 1, age=timedelta(days=1))
+    headers = {"origin": origin} if origin is not None else {}
+    response = client.post("/api/delete", json={"paths": [path]}, headers=headers)
+    assert response.status_code == 403 and (project / path).exists()
+
+
+def test_deleting_that_fails_says_so(client: TestClient, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = past_run(project, 1, age=timedelta(days=1))
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    response = client.post("/api/delete", json={"paths": [path]}, headers=PAGE)
+    assert response.status_code == 500 and "Permission denied" in response.json()["detail"]
 
 
 # --- Who may ask, and what is sent -----------------------------------------------------------

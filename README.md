@@ -338,6 +338,10 @@ What happened, and the notes beside it, are only put together if they are about 
 scenario, or a file it names, has changed since it was run, its page says so and shows no outcome until
 it is run again, and the older run's page has no notes.
 
+The **Clean up** page deletes runs (older than some days, all but the newest, those that failed, or
+every one) or everything, as `runs clean` and `clean` do and by the same rules. It lists what would go
+and what would be kept, and asks once. A single run can be deleted from its own page.
+
 A run still going is followed as it is written, and one started in a terminal appears by itself.
 Addresses stay the same, so one can be passed on: `http://localhost:4747/runs/3f2a9c1e`.
 
@@ -345,11 +349,12 @@ It needs `otter-dev[ui]` in place of `otter-dev`; every other command works with
 or the first free one after it, prints the address, opens a browser (`--no-open`: doesn't), and goes on
 until Ctrl-C, with exit code 0.
 
-- It only reads: the files are all there is, and your code is never imported or run. So a scenario is
-  shown even if its code is broken or its environment variables aren't set. What can't be read is listed
-  with the reason.
-- Only this machine can open it, and no other website can read it. Values are shown as recorded;
-  secrets by name only. To use it from another machine, forward the port over SSH.
+- The files are all there is, and your code is never imported or run. So a scenario is shown even
+  if its code is broken or its environment variables aren't set. What can't be read is listed with the
+  reason.
+- It changes nothing except by deleting what you confirm.
+- Only this machine can open it, and no other website can read it or delete anything. Values are shown
+  as recorded; secrets by name only. To use it from another machine, forward the port over SSH.
 
 ## Cleaning up
 
