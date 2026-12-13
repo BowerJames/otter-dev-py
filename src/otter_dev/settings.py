@@ -25,6 +25,7 @@ __all__ = [
     "ROOT_ENV_VAR",
     "RUNS_DIR",
     "SCENARIOS_DIR",
+    "SCRATCH_DIR",
     "TABLE",
     "Root",
     "display_path",
@@ -41,6 +42,7 @@ TABLE = "otter-dev"
 COMPONENTS_DIR = "components"
 ACTIONS_DIR = "actions"
 SCENARIOS_DIR = "scenarios"
+SCRATCH_DIR = "scratch"
 RUNS_DIR = "runs"
 
 _TRUE = frozenset({"1", "true", "yes", "on"})
@@ -64,6 +66,10 @@ class Root:
     @property
     def scenarios(self) -> Path:
         return self.path / SCENARIOS_DIR
+
+    @property
+    def scratch(self) -> Path:
+        return self.path / SCRATCH_DIR
 
     @property
     def runs(self) -> Path:

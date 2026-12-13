@@ -4,6 +4,7 @@ import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -13,7 +14,7 @@ from support import PROJECTS, Otter, Result
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """A fresh copy of tests/projects/sample as the working directory, with recording on and no
-    OTTER_DEV_* or SAMPLE_* variables set. Its own modules are forgotten afterwards."""
+    OTTER_DEV_* or SAMPLE_* variables set. Modules imported from it are forgotten afterwards."""
     folder = tmp_path / "sample"
     shutil.copytree(PROJECTS / "sample", folder, ignore=shutil.ignore_patterns("runs", "__pycache__"))
     monkeypatch.chdir(folder)
@@ -21,10 +22,16 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         monkeypatch.delenv(name, raising=False)
     path = list(sys.path)
     yield folder
+    ours = [name for name, module in sys.modules.items() if _is_below(tmp_path, module)]
+    for name in ours:
+        del sys.modules[name]
     sys.path[:] = path
-    for name, module in list(sys.modules.items()):
-        if Path(getattr(module, "__file__", None) or "/").is_relative_to(folder):
-            del sys.modules[name]
+
+
+def _is_below(folder: Path, module: ModuleType) -> bool:
+    """Whether `module` was imported from `folder`. A folder without an __init__.py has no file."""
+    places = [getattr(module, "__file__", None) or "/", *getattr(module, "__path__", [])]
+    return any(Path(place).is_relative_to(folder) for place in places)
 
 
 @pytest.fixture

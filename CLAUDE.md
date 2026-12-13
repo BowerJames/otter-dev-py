@@ -17,18 +17,18 @@ To try the tool by hand, run it in the sample project:
 `cd tests/projects/sample && uv run --project ../../.. otter-dev run counter -a add-five`.
 Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours with
 `otter-dev runs clean --all -y` from that folder, never `rm`. Never run `otter-dev clean` there: it
-removes the sample's checked-in components, actions and scenarios. Try it on a copy.
+removes the sample's checked-in components, actions, scenarios and scratch code. Try it on a copy.
 
 ## Principles
 
 - **What the project says is recorded as it is.** Values, exceptions and logs aren't masked or
   filtered: keeping secrets out of them is the project's job. otter-dev's is its own `!secret` tag.
-- **Files are temporary.** Components, actions, scenarios and runs last for one piece of
-  development; `clean` then removes them all. What a project keeps from it (tests, docs) is its own
-  business. Don't add anything that only pays off for long-lived configurations.
+- **Files are temporary.** Components, actions, scenarios, runs and scratch code last for one
+  piece of development; `clean` then removes them all. What a project keeps from it (tests, docs) is
+  its own business. Don't add anything that only pays off for long-lived configurations.
 - **A project imports nothing from otter-dev.** No decorators, base classes, entry points or
   Python API. Factories are import paths (`module:attribute`), checked against ordinary type hints.
-  Don't add anything a project would have to import.
+  Don't add anything a project would have to import. The same goes for code in the root's scratch/.
 - **Two kinds of failure, never confused.** `InvalidInput` (otter_dev.errors) is a mistake in
   what the user wrote: exit 2, message without input values. Any exception from the project's code
   (importing a factory's module, building, an action, observing, closing) is wrapped as
@@ -60,6 +60,7 @@ src/otter_dev/
 ├── actions.py      action files; matching a method and its arguments to the built instance
 ├── components.py   component files, tags, importing factories, checking, building bottom-up
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
+├── importing.py    the import path: the project first, the root's scratch/ last
 ├── logs.py         capturing what the project logs, without changing how it logs
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
@@ -69,17 +70,18 @@ src/otter_dev/
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml
 └── errors.py       InvalidInput, ProjectRaised
 tests/
-├── projects/sample/   a plain project (no otter-dev imports) with components, actions and scenarios
+├── projects/sample/   a plain project (no otter-dev imports) with components, actions, scenarios, scratch
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_clean.py      clean
 ├── test_logs.py       what the project logs
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean
+├── test_scratch.py    code in the root's scratch/
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
 import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
-components → files | logs | observe | values | signatures | runs → records | settings → errors.
+components → files | importing | logs | observe | values | signatures | runs → records | settings → errors.
 Modules in one layer must not import each other.
 
 ## Conventions

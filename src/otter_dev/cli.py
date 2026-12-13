@@ -24,7 +24,7 @@ from typing import Annotated, Literal, NoReturn
 import cyclopts
 from pydantic import BaseModel, JsonValue
 
-from otter_dev import cleaning, runner
+from otter_dev import cleaning, importing, runner
 from otter_dev.actions import Action
 from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.logs import LogLevel
@@ -85,7 +85,7 @@ def run(
     """
     cwd = Path.cwd()
     root = _root()
-    _import_from_project(cwd)
+    importing.set_up(project_root(cwd), root)
     checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
     return _run(checked, component, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
 
@@ -120,16 +120,9 @@ def rerun(
     """
     cwd = Path.cwd()
     root = _root()
-    _import_from_project(cwd)
+    importing.set_up(project_root(cwd), root)
     checked = runner.plan_rerun(run_id, root=root)
     return _run(checked, checked.component.target, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
-
-
-def _import_from_project(cwd: Path) -> None:
-    """Put the project's root first on the import path, so its factories can be imported."""
-    project = str(project_root(cwd))
-    if project not in sys.path:
-        sys.path.insert(0, project)
 
 
 def _run(
@@ -221,12 +214,13 @@ def clean_root(
     dry_run: bool = False,
     yes: Annotated[bool, cyclopts.Parameter(name=["--yes", "-y"])] = False,
 ) -> int:
-    """Remove every component, action, scenario and run, once development has settled.
+    """Remove every component, action, scenario, run and scratch file, once development has settled.
 
-    This can't be undone. Anything in the root's folders that isn't verifiably otter-dev's is kept
-    and listed, as is a run without an end that started under an hour ago, in case it is still
-    going. At a terminal, removing needs a `y` answer; elsewhere the command refuses unless -y is
-    given, so it never waits for input. To remove only runs, use `otter-dev runs clean`.
+    This can't be undone. Everything in the root's scratch/ goes. In its other folders, anything
+    that isn't verifiably otter-dev's is kept and listed, as is a run without an end that started
+    under an hour ago, in case it is still going. At a terminal, removing needs a `y` answer;
+    elsewhere the command refuses unless -y is given, so it never waits for input. To remove only
+    runs, use `otter-dev runs clean`.
 
     Parameters
     ----------

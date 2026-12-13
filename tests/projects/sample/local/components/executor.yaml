@@ -1,0 +1,5 @@
+component: sample_things:Executor
+config:
+  tools:
+    - !component {component: scratch.tools:add_tool}
+    - !component {component: scratch.tools:double_tool}

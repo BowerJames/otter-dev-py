@@ -31,7 +31,7 @@ def test_clean_removes_everything_and_keeps_the_folders(project: Path, otter: Ot
     assert {line.removeprefix("removed: local/") for line in result.out.splitlines()} == before
     assert result.err.strip() == f"removed {len(before)} files"
     local = project / "local"
-    assert {path.name for path in local.rglob("*")} == {"components", "actions", "scenarios", "runs"}
+    assert {path.name for path in local.rglob("*")} == {"components", "actions", "scenarios", "runs", "scratch"}
     assert (project / "sample_things.py").exists()
     result = otter("clean", "-y")
     assert result.code == 0 and result.err.strip() == "removed 0 files"

@@ -1,8 +1,11 @@
 """A small project for otter-dev's tests: plain Python that imports nothing from otter-dev."""
 
 import logging
+import multiprocessing
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from typing import Protocol
 
 from pydantic import BaseModel, SecretStr
@@ -157,3 +160,22 @@ class Noisy:
 
     def close(self) -> None:
         LOG.warning("closing")
+
+
+@dataclass
+class Tool:
+    name: str
+    run: Callable[..., object]
+
+
+class Executor:
+    def __init__(self, tools: list[Tool]) -> None:
+        self.tools = {tool.name: tool for tool in tools}
+
+    def execute(self, name: str, arguments: dict[str, object]) -> object:
+        return self.tools[name].run(**arguments)
+
+    def execute_elsewhere(self, name: str, arguments: dict[str, object]) -> object:
+        """In a new process, which has to import the tool's code for itself."""
+        with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+            return pool.submit(self.tools[name].run, **arguments).result()

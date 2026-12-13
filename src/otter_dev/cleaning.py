@@ -1,9 +1,11 @@
-"""Clearing the root: every component, action, scenario and run file, once development has settled.
+"""Clearing the root: every component, action, scenario, run and scratch file, once development has
+settled.
 
 Removing is permanent (the root is usually kept out of git), and a root can be pointed at a folder
 whose components/ or actions/ belong to something else. So only files that are verifiably
 otter-dev's are removed: configs that read as what their folder holds, and runs as otter_dev.runs
-knows them. Everything else is kept, with the reason. Symlinks are never followed or removed.
+knows them. Everything else there is kept, with the reason. Nothing marks a scratch file as
+otter-dev's but the folder it is in, so all of scratch/ goes. Symlinks are never followed or removed.
 """
 
 from collections.abc import Callable, Iterable, Iterator
@@ -58,12 +60,17 @@ def look(root: Root, *, now: datetime) -> Contents:
             kept.append((path, "may still be running"))
         else:
             removable.append(path)
+    for path in _files(root.scratch):
+        if path.is_symlink():
+            kept.append((path, "a symlink"))
+        else:
+            removable.append(path)
     return Contents(removable=removable, kept=kept)
 
 
 def remove(paths: Iterable[Path], *, root: Root) -> None:
     """Remove `paths`, then the subfolders that leaves empty. The root's own folders stay."""
-    own = {root.components, root.actions, root.scenarios, root.runs}
+    own = {root.components, root.actions, root.scenarios, root.runs, root.scratch}
     for path in paths:
         if path.is_symlink():
             continue

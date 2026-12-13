@@ -33,6 +33,7 @@ local/
 ├── components/   component files, any folders you like
 ├── actions/      action files
 ├── scenarios/    scenario files
+├── scratch/      throwaway code your components need
 └── runs/         run files, <uuid>.jsonl
 ```
 
@@ -66,6 +67,36 @@ config:                                    # the callable's arguments, by name
   `!secret`. otter-dev never inspects your types to decide what is secret; a value written
   directly in a file is recorded as written.
 - Environment variables come from the process as it is; otter-dev loads no `.env` file.
+
+## Scratch code
+
+Sometimes a run needs something your project shouldn't ship, such as a tool to give the tool executor
+you are working on. Write it in the root's `scratch/` folder, and name it as `scratch.<module>`:
+
+```python
+# local/scratch/tools.py
+from mypackage.tools import Tool       # your project's code
+from scratch.maths import add          # other scratch code
+
+def add_tool() -> Tool:
+    return Tool("add", add)
+```
+
+```yaml
+# local/components/executor.yaml
+component: mypackage.executor:ToolExecutor
+config:
+  tools:
+    - !component {component: scratch.tools:add_tool}
+```
+
+- It is ordinary Python, and can import your project, its environment and other scratch files. A
+  component is always called to build something, so to pass a function or a ready-made object, write a
+  function that returns it.
+- `scratch` can be imported only under otter-dev. If your project comes to depend on it, the project's
+  own tests will say so.
+- If your project or environment has Python code named `scratch` already, otter-dev stops with an
+  error rather than choose between them.
 
 ## Actions
 
@@ -152,6 +183,7 @@ time, besides your code:
   recorded value is used.
 - Values come back as the JSON the run file holds: a YAML date as a string (made a date again where a
   type hint asks for one), a mapping's number keys as strings, `.nan` as null.
+- Scratch code, like your own, is used as it is now: the run file names it but doesn't hold it.
 - Whatever your code reads for itself: files, databases, the clock.
 
 ### Exit codes
@@ -206,10 +238,11 @@ one it refuses unless `-y` is given.
 otter-dev clean [--dry-run] [-y]
 ```
 
-Removes every component, action, scenario and run file in the root. This can't be undone. It lists
-them and asks first, as `runs clean` does, and needs `-y` when there is no terminal. Subfolders left
-empty go too; `components/`, `actions/`, `scenarios/` and `runs/` stay.
+Removes every component, action, scenario, run and scratch file in the root. This can't be undone. It
+lists them and asks first, as `runs clean` does, and needs `-y` when there is no terminal. Subfolders
+left empty go too; `components/`, `actions/`, `scenarios/`, `runs/` and `scratch/` stay.
 
-Only files that are verifiably otter-dev's are removed. Anything else is kept and listed with the
-reason: a file that doesn't read as what its folder holds (including one with a syntax error or an
-unknown key), a symlink, or a run that may still be going.
+Everything in `scratch/` goes, so don't keep other files there. In the other folders, only files that
+are verifiably otter-dev's are removed. Anything else is kept and listed with the reason: a file that
+doesn't read as what its folder holds (including one with a syntax error or an unknown key), or a run
+that may still be going. Symlinks are kept everywhere.
