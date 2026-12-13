@@ -4,4 +4,3 @@ version = "0"
 
 [tool.otter-dev]
 root = "local"
-record = true

@@ -271,7 +271,7 @@ def test_observe_is_a_coroutine_function() -> None:
 
 
 def test_root_from_the_environment_then_the_nearest_table(tmp_path: Path) -> None:
-    write(tmp_path / "pyproject.toml", '[tool.otter-dev]\nroot = "local"\nrecord = true\n')
+    write(tmp_path / "pyproject.toml", '[tool.otter-dev]\nroot = "local"\n')
     package = tmp_path / "packages" / "a"
     write(package / "pyproject.toml", '[project]\nname = "a"\n')  # no table: skipped
     root = resolve_root(package, {})
@@ -279,6 +279,9 @@ def test_root_from_the_environment_then_the_nearest_table(tmp_path: Path) -> Non
     assert resolve_root(package, {"OTTER_DEV_ROOT": "elsewhere"}).path == package / "elsewhere"
     assert recording(package, {}) is True
     assert recording(package, {"OTTER_DEV_RECORD": "off"}) is False
+    write(tmp_path / "pyproject.toml", '[tool.otter-dev]\nroot = "local"\nrecord = false\n')
+    assert recording(package, {}) is False
+    assert recording(package, {"OTTER_DEV_RECORD": "1"}) is True
     with pytest.raises(InvalidInput, match="OTTER_DEV_RECORD"):
         recording(package, {"OTTER_DEV_RECORD": "maybe"})
 
@@ -286,7 +289,7 @@ def test_root_from_the_environment_then_the_nearest_table(tmp_path: Path) -> Non
 def test_no_root(tmp_path: Path) -> None:
     with pytest.raises(InvalidInput, match="no root configured"):
         resolve_root(tmp_path, {})
-    assert recording(tmp_path, {}) is False
+    assert recording(tmp_path, {}) is True
 
 
 def test_parse_age() -> None:

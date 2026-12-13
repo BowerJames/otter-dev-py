@@ -52,6 +52,8 @@ removes the sample's checked-in scenarios, components, actions and scratch code.
 - **Ids come only from the scenario**, so everything shared can be seen in it. Component and action
   files can use an id but never give one, and an action file never says what it acts on. No scopes
   or lifetimes.
+- **A run goes on while something keeps what it finds**: its run file, or a reader of stdout. Print
+  through otter_dev.output, never with `print`.
 - **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
   (`-y` otherwise).
 
@@ -69,6 +71,7 @@ src/otter_dev/
 ├── importing.py    the import path: the project first, the root's scratch/ last
 ├── logs.py         capturing what the project logs, without changing how it logs
 ├── sharing.py      keeping a component used by its id the same object while arguments are checked
+├── output.py       printing, to readers that may go away
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
@@ -81,6 +84,7 @@ tests/
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_clean.py      clean
 ├── test_logs.py       what the project logs
+├── test_output.py     readers of stdout that go away
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean; run files' names
 ├── test_scenarios.py  components and their ids, targets, --set, mistakes
@@ -89,7 +93,7 @@ tests/
 ```
 
 import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
-components → files | importing | logs | observe | values | sharing |
+components → files | importing | logs | observe | output | values | sharing |
 signatures | runs → records | settings → errors.
 Modules in one layer must not import each other.
 

@@ -28,6 +28,7 @@ from otter_dev import cleaning, importing, runner
 from otter_dev.actions import Action
 from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.logs import LogLevel
+from otter_dev.output import flush, is_read, note, out
 from otter_dev.records import Failure
 from otter_dev.runs import StoredRun, find_runs, parse_age, remove_runs, select_runs
 from otter_dev.scenarios import Scenario
@@ -149,20 +150,28 @@ def _run(
 
     def echo(line: BaseModel) -> None:
         if as_json:
-            print(line.model_dump_json(), flush=True)
+            out(line.model_dump_json())
+
+    def stop_if_lost() -> None:
+        """A run goes on only while something keeps what it finds: a run file, or a reader."""
+        if runs is None and not is_read():
+            note("[run stopped: nothing is reading the output, and recording is off]")
+            raise KeyboardInterrupt
 
     def on_value(value: JsonValue, text: str | None) -> None:
         if not as_json:
-            print(json.dumps(value, ensure_ascii=False) if text is None else text, flush=True)
+            out(json.dumps(value, ensure_ascii=False) if text is None else text)
+        stop_if_lost()
 
     def on_action(number: int, given: Action) -> None:
-        _note(f"[action {number}: {given.target}.{given.call}{f' ({given.file})' if given.file else ''}]")
+        stop_if_lost()
+        note(f"[action {number}: {given.target}.{given.call}{f' ({given.file})' if given.file else ''}]")
 
     started: list[Path] = []
 
     def on_start(path: Path) -> None:
         started.append(path)
-        _note(f"[run: {display_path(path)}]")
+        note(f"[run: {display_path(path)}]")
 
     outcome: runner.Outcome | None = None
     try:
@@ -180,7 +189,7 @@ def _run(
     finally:
         if started:
             status = outcome.status if outcome is not None else _ended_status(started[0])
-            _note(f"[run {status}: {display_path(started[0])}]")
+            note(f"[run {status}: {display_path(started[0])}]")
     if outcome.failure is None:
         return OK
     _report(outcome.failure, show_traceback)
@@ -203,17 +212,17 @@ def _report(failure: Failure, show_traceback: bool) -> None:
         where = f"closing what action {failure.action} built" if failure.action else f"closing {failure.id}"
     else:
         where = f"in action {failure.action}"
-    _note(f"error {where}: {failure.type}: {failure.message}")
+    note(f"error {where}: {failure.type}: {failure.message}")
     if show_traceback and failure.traceback:
-        _note(failure.traceback.rstrip())
+        note(failure.traceback.rstrip())
 
 
 @app.command(name="root")
 def show_root() -> int:
     """Print the root folder (stdout) and which setting chose it (stderr)."""
     found = _root()
-    print(found.path)
-    _note(f"from: {found.source}")
+    out(str(found.path))
+    note(f"from: {found.source}")
     return OK
 
 
@@ -241,7 +250,7 @@ def clean_root(
     root = _root()
     found = cleaning.look(root, now=datetime.now(UTC))
     for path, why in found.kept:
-        _note(f"kept ({why}): {display_path(path)}")
+        note(f"kept ({why}): {display_path(path)}")
     return _remove(
         found.removable, "files", lambda: cleaning.remove(found.removable, root=root), dry_run=dry_run, yes=yes
     )
@@ -271,8 +280,8 @@ def list_runs(
     found = find_runs(_root().runs, status=status, scenario=scenario, component=component)
     shown = found[:last] if last is not None else found
     for each in shown:
-        print(_describe(each))
-    _note(f"{len(shown)} of {len(found)} runs" if last is not None else f"{len(found)} runs")
+        out(_describe(each))
+    note(f"{len(shown)} of {len(found)} runs" if last is not None else f"{len(found)} runs")
     return OK
 
 
@@ -323,7 +332,7 @@ def clean(
     selected = [each for each in candidates if not each.may_be_running(now)]
     for each in candidates:
         if each.may_be_running(now):
-            _note(f"kept (may still be running): {display_path(each.path)}")
+            note(f"kept (may still be running): {display_path(each.path)}")
     return _remove(
         [each.path for each in selected], "runs", lambda: remove_runs(selected), dry_run=dry_run, yes=yes
     )
@@ -334,22 +343,21 @@ def _remove(paths: list[Path], what: str, remove: Callable[[], None], *, dry_run
     so that it never waits for input."""
     if dry_run or (paths and not yes):
         for path in paths:
-            print(f"would remove: {display_path(path)}")
+            out(f"would remove: {display_path(path)}")
     if dry_run:
-        _note(f"would remove {len(paths)} {what}")
+        note(f"would remove {len(paths)} {what}")
         return OK
     if paths and not yes:
         if not sys.stdin.isatty():
             raise InvalidInput(f"not removing {len(paths)} {what} without confirmation; pass -y to confirm")
-        sys.stdout.flush()
-        print(f"Remove {len(paths)} {what}? [y/N] ", end="", file=sys.stderr, flush=True)
+        note(f"Remove {len(paths)} {what}? [y/N] ", end="")
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
-            _note("cancelled; nothing removed")
+            note("cancelled; nothing removed")
             return OK
     remove()
     for path in paths:
-        print(f"removed: {display_path(path)}")
-    _note(f"removed {len(paths)} {what}")
+        out(f"removed: {display_path(path)}")
+    note(f"removed {len(paths)} {what}")
     return OK
 
 
@@ -363,12 +371,6 @@ def _describe(found: StoredRun) -> str:
     )
 
 
-def _note(line: str) -> None:
-    """Markers, notes and errors go to stderr, after what is already on stdout."""
-    sys.stdout.flush()
-    print(line, file=sys.stderr, flush=True)
-
-
 def execute(argv: Sequence[str]) -> int:
     """Run the command `argv` (without the program name) and return its exit code."""
     try:
@@ -376,19 +378,21 @@ def execute(argv: Sequence[str]) -> int:
     except cyclopts.CycloptsError:
         return INVALID
     except InvalidInput as exc:
-        _note(f"error: {exc}")
+        note(f"error: {exc}")
         return INVALID
     except ProjectRaised as exc:  # importing a factory's module raised: nothing was recorded
-        _note(f"error importing a factory: {exc}")
+        note(f"error importing a factory: {exc}")
         return RAISED
     except KeyboardInterrupt:
         return INTERRUPTED
     except Exception:
-        _note("otter-dev crashed; this is a bug in otter-dev:")
-        _note(traceback.format_exc().rstrip())
+        note("otter-dev crashed; this is a bug in otter-dev:")
+        note(traceback.format_exc().rstrip())
         return CRASHED
     return result if isinstance(result, int) else OK
 
 
 def main(argv: Sequence[str] | None = None) -> NoReturn:
-    sys.exit(execute(sys.argv[1:] if argv is None else argv))
+    code = execute(sys.argv[1:] if argv is None else argv)
+    flush()
+    sys.exit(code)

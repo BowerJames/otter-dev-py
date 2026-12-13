@@ -41,10 +41,10 @@ tell it where your working files live, in `pyproject.toml`:
 ```toml
 [tool.otter-dev]
 root = "local"      # relative to this file; keep it out of git
-record = true       # record every run (off by default)
 ```
 
-`OTTER_DEV_ROOT` and `OTTER_DEV_RECORD` (1/true/yes/on or 0/false/no/off) override these for one
+Every run is recorded there, with whatever your code returns, raises and logs. `record = false` turns
+that off; a run is then only what it prints, and can't be listed or rerun. `OTTER_DEV_ROOT` and `OTTER_DEV_RECORD` (1/true/yes/on or 0/false/no/off) override these for one
 command. otter-dev uses the nearest `pyproject.toml` above the working directory that has a
 `[tool.otter-dev]` table; without a root it refuses to run. The folder holding that file is put at
 the front of Python's import path, so top-level modules of your project import without packaging.
@@ -202,6 +202,9 @@ stdout gets each item and each result that isn't null as one JSON line (`--json`
 line instead). stderr gets `[action n: target.call]` markers, `[run: path]` when recording starts and
 `[run ok|error|interrupted: path]` when it ends.
 
+If what reads stdout goes away, as `head` does once it has its lines, the run is still finished and
+recorded in full. With recording off nothing would be left of it, so it stops there, with exit code 130.
+
 At the end, whatever happened, the scenario's components are closed in reverse: `aclose()` or `close()`,
 if they have one. A component created inside another's `config` is left for the other to close.
 
@@ -257,7 +260,7 @@ time, besides your code:
 | 1 | your code raised: building, in an action, or closing (`error in action 2: ValueError: ...`) |
 | 2 | invalid input: a file, reference, value, setting or argument (`error: ...`); values are never echoed |
 | 3 | otter-dev itself crashed (a bug in otter-dev; the traceback is printed) |
-| 130 | interrupted |
+| 130 | interrupted, or stopped because nothing was reading or recording it |
 
 An exception from your code is an observation, not a crash: it is recorded with its type, message
 and traceback, and the run stops. `--traceback` prints the traceback too.

@@ -6,8 +6,8 @@ Each setting comes from, first match wins:
 2. The `[tool.otter-dev]` table of the nearest pyproject.toml, from the working directory
    upwards, that has one (files without the table are skipped). `root` is relative to that file.
 
-The root is required: without one, every command stops with an error. Recording is off unless a
-setting turns it on. The project root (put first on Python's import path, so factories can be
+The root is required: without one, every command stops with an error. Recording is on unless a
+setting turns it off. The project root (put first on Python's import path, so factories can be
 imported) is the folder holding the `[tool.otter-dev]` table, else the working directory.
 """
 
@@ -110,7 +110,7 @@ def resolve_root(cwd: Path, environ: Mapping[str, str]) -> Root:
 
 
 def recording(cwd: Path, environ: Mapping[str, str]) -> bool:
-    """Whether runs are recorded, from OTTER_DEV_RECORD or `[tool.otter-dev] record`; off otherwise."""
+    """Whether runs are recorded, from OTTER_DEV_RECORD or `[tool.otter-dev] record`; on otherwise."""
     if value := environ.get(RECORD_ENV_VAR, "").strip():
         flag = value.lower()
         if flag in _TRUE:
@@ -120,9 +120,9 @@ def recording(cwd: Path, environ: Mapping[str, str]) -> bool:
         raise InvalidInput(f"{RECORD_ENV_VAR} must be one of 1/true/yes/on or 0/false/no/off")
     found = find_table(cwd)
     if found is None:
-        return False
+        return True
     table, pyproject = found
-    record = table.get("record", False)
+    record = table.get("record", True)
     if not isinstance(record, bool):
         raise InvalidInput(f"{pyproject}: [tool.{TABLE}] record must be true or false")
     return record
