@@ -2,13 +2,15 @@
 
     otter-dev run SCENARIO [--set ID=FILE ...] [--log-level LEVEL] [--json] [--traceback]
     otter-dev rerun ID [--log-level LEVEL] [--json] [--traceback]
+    otter-dev ui [--port N] [--no-open]
     otter-dev root
     otter-dev clean [--dry-run] [-y]
     otter-dev runs list [--scenario TEXT] [--component TEXT] [--status STATUS] [--last N]
     otter-dev runs clean (--older-than AGE | --keep N | --status STATUS | --all) [--dry-run] [-y]
 
 Exit codes: 0 completed; 1 the project's code raised; 2 invalid input (a file, a reference, a
-value, a setting, a command-line argument); 3 otter-dev itself crashed; 130 interrupted.
+value, a setting, a command-line argument); 3 otter-dev itself crashed; 130 interrupted (`ui` ends
+that way as a matter of course: 0).
 """
 
 import asyncio
@@ -30,7 +32,7 @@ from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.logs import LogLevel
 from otter_dev.output import flush, is_read, note, out
 from otter_dev.records import Failure
-from otter_dev.runs import StoredRun, find_runs, parse_age, remove_runs, select_runs
+from otter_dev.runs import StoredRun, find_runs, parse_age, remove_runs, select_runs, split_running
 from otter_dev.scenarios import Scenario
 from otter_dev.settings import Root, display_path, project_root, recording, resolve_root
 
@@ -257,6 +259,45 @@ def clean_root(
     )
 
 
+@app.command
+def ui(
+    *,
+    port: int | None = None,
+    no_open: Annotated[bool, cyclopts.Parameter(name="--no-open")] = False,
+) -> int:
+    """Look through scenarios and runs in a browser, until Ctrl-C. Needs `otter-dev[ui]`.
+
+    Only this machine can open the page. It shows scenarios and runs as they are, including runs
+    still going, and never runs your code.
+
+    Parameters
+    ----------
+    port
+        Use this port. By default 4747, or the first free one after it.
+    no_open
+        Only print the page's address, and don't open a browser.
+    """
+    cwd = Path.cwd()
+    root = _root()
+    recorded = recording(cwd, os.environ)
+    try:
+        from otter_dev.ui.browser import open_page
+        from otter_dev.ui.server import listen, serve
+        from otter_dev.ui.views import Views
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").partition(".")[0] not in {"fastapi", "starlette", "uvicorn"}:
+            raise
+        raise InvalidInput("the ui isn't installed; install otter-dev[ui] in place of otter-dev") from exc
+    listening = listen(port)
+    url = f"http://localhost:{listening.getsockname()[1]}/"
+    out(url)
+    if not no_open and not open_page(url):
+        note("[no browser found; open the address yourself]")
+    note("[Ctrl-C stops it]")
+    serve(Views(root=root, folder=project_root(cwd), recording=recorded), listening)
+    return OK
+
+
 @runs_app.command(name="list")
 def list_runs(
     *,
@@ -330,10 +371,9 @@ def clean(
     age = parse_age(older_than) if older_than is not None else None
     now = datetime.now(UTC)
     candidates = select_runs(find_runs(_root().runs, status=status, scenario=scenario, component=component), now=now, older_than=age, keep=keep)
-    selected = [each for each in candidates if not each.may_be_running(now)]
-    for each in candidates:
-        if each.may_be_running(now):
-            note(f"kept (may still be running): {display_path(each.path)}")
+    selected, running = split_running(candidates, now=now)
+    for each in running:
+        note(f"kept (may still be running): {display_path(each.path)}")
     return _remove(
         [each.path for each in selected], "runs", lambda: remove_runs(selected), dry_run=dry_run, yes=yes
     )

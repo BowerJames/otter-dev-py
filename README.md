@@ -307,6 +307,27 @@ otter-dev root      # the root folder (stdout) and the setting that chose it (st
 started under an hour ago, in case it is still going. At a terminal it asks before removing; without
 one it refuses unless `-y` is given.
 
+## Looking through them in a browser
+
+```bash
+otter-dev ui [--port N] [--no-open]
+```
+
+Shows the root's scenarios (their components, how those are wired, and their actions) and runs (what
+happened, action by action, and the setup each one ran). A run still going is followed as it is
+written, and one started in a terminal appears by itself. Addresses stay the same, so one can be
+passed on: `http://localhost:4747/runs/3f2a9c1e`.
+
+It needs `otter-dev[ui]` in place of `otter-dev`; every other command works without. It uses port 4747,
+or the first free one after it, prints the address, opens a browser (`--no-open`: doesn't), and goes on
+until Ctrl-C, with exit code 0.
+
+- It only reads: the files are all there is, and your code is never imported or run. So a scenario is
+  shown even if its code is broken or its environment variables aren't set. What can't be read is listed
+  with the reason.
+- Only this machine can open it, and no other website can read it. Values are shown as recorded;
+  secrets by name only. To use it from another machine, forward the port over SSH.
+
 ## Cleaning up
 
 ```bash

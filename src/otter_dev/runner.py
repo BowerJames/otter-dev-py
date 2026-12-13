@@ -35,13 +35,12 @@ from pydantic import BaseModel, JsonValue
 from otter_dev import actions as actions_module
 from otter_dev.components import build, close, close_all
 from otter_dev.errors import InvalidInput, ProjectRaised, qualified_name
-from otter_dev.files import read_tags
 from otter_dev.logs import LogLevel, capture, describe
 from otter_dev.observe import observe
 from otter_dev.records import ActionResult, ActionStarted, Failure, Item, Logged, RunEnded, Status
-from otter_dev.runs import RunFile, find_run, read_scenario
-from otter_dev.scenarios import Scenario, check_scenario, load_scenario, parse_scenario, to_record
-from otter_dev.settings import Root, display_path
+from otter_dev.runs import RunFile, find_run
+from otter_dev.scenarios import Scenario, check_scenario, load_recorded, load_scenario, to_record
+from otter_dev.settings import Root
 from otter_dev.values import to_json
 
 __all__ = ["Outcome", "plan", "plan_rerun", "run"]
@@ -64,19 +63,7 @@ def plan(target: str, *, replace: Mapping[str, str], root: Root, cwd: Path) -> S
 
 def plan_rerun(run_id: str, *, root: Root) -> Scenario:
     """Steps 1 and 2 for a recorded run, named by its id or the start of it. Raises as `plan` does."""
-    stored = find_run(root.runs, run_id)
-    record = read_scenario(stored)
-    origin = str(display_path(stored.path))
-    actions: list[JsonValue] = [action.model_dump() for action in record.actions]
-    scenario = parse_scenario(
-        {"components": read_tags(record.components, origin), "actions": read_tags(actions, origin)},
-        name=stored.started.scenario or "run",
-        origin=origin,
-        here=root.runs,
-        root=root,
-        replaced=stored.started.set,
-        rerun_of=stored.started.id,
-    )
+    scenario = load_recorded(find_run(root.runs, run_id), root=root)
     check_scenario(scenario)
     return scenario
 

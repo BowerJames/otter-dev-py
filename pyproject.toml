@@ -10,6 +10,12 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+ui = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+]
+
 [project.scripts]
 otter-dev = "otter_dev.cli:main"
 
@@ -19,8 +25,10 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.0",
     "import-linter>=2.1",
     "mypy>=1.18",
+    "otter-dev[ui]",
     "pytest>=8.4",
     "types-pyyaml>=6.0",
 ]
@@ -45,6 +53,7 @@ name = "Layers: each module imports only the layers below it"
 type = "layers"
 layers = [
     "otter_dev.cli",
+    "otter_dev.ui",
     "otter_dev.runner | otter_dev.cleaning",
     "otter_dev.scenarios",
     "otter_dev.actions",
@@ -53,3 +62,19 @@ layers = [
     "otter_dev.records | otter_dev.settings",
     "otter_dev.errors",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Layers of the ui"
+type = "layers"
+layers = [
+    "otter_dev.ui.server | otter_dev.ui.browser",
+    "otter_dev.ui.views | otter_dev.ui.follow",
+    "otter_dev.ui.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "The ui doesn't run the project's code"
+type = "forbidden"
+source_modules = ["otter_dev.ui"]
+forbidden_modules = ["otter_dev.runner", "otter_dev.importing"]
+allow_indirect_imports = true

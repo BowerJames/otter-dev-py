@@ -72,9 +72,10 @@ def is_action(data: dict[str, object]) -> bool:
     )
 
 
-def parse_action(entry: object, *, origin: str, here: Path, actions: Path, components: Path) -> Action:
+def parse_action(entry: object, *, origin: str, file: Path, actions: Path, components: Path) -> Action:
     """The action in a scenario's `entry`, with its file, if it names one, read and its tags
-    followed. Paths are relative to `here`; `origin` says where the entry is, for error messages."""
+    followed. `file` is what the entry is written in: paths are relative to its folder. `origin` says
+    where the entry is, for error messages."""
     if not isinstance(entry, dict):
         raise InvalidInput(f"{origin}: write {{target: ID, action: FILE}} for an action in a file, or {{target: ID, call: ..., args: ...}}")
     data = {str(key): value for key, value in entry.items()}
@@ -83,25 +84,25 @@ def parse_action(entry: object, *, origin: str, here: Path, actions: Path, compo
         raise InvalidInput(f"{origin}: `target` must be the id of the component to act on")
     assert isinstance(target, str)
     if "action" not in data:
-        call, args = _call(data, origin=origin, here=here, components=components, whole="`target`, `call` and `args`")
+        call, args = _call(data, origin=origin, file=file, components=components, whole="`target`, `call` and `args`")
         return Action(target=target, call=call, args=args, origin=origin, file=None)
-    file = data.pop("action")
+    named = data.pop("action")
     if data:
         raise InvalidInput(f"{origin}: `action` names a file that has the call, so {', '.join(sorted(data))} can't be given too")
-    if not isinstance(file, str):
+    if not isinstance(named, str):
         raise InvalidInput(f"{origin}: `action` must name an action file")
     try:
-        path = locate(file, folder=actions, relative_to=here, what="action")
+        path = locate(named, folder=actions, relative_to=file.parent, what="action")
         data = read_file(path)
     except InvalidInput as exc:
         raise InvalidInput(f"{origin}: {exc}") from exc
     origin = f"{origin}, {display_path(path)}"
-    call, args = _call(data, origin=origin, here=path.parent, components=components, whole="`call` and `args`")
-    return Action(target=target, call=call, args=args, origin=origin, file=file)
+    call, args = _call(data, origin=origin, file=path, components=components, whole="`call` and `args`")
+    return Action(target=target, call=call, args=args, origin=origin, file=named)
 
 
 def _call(
-    data: dict[str, object], *, origin: str, here: Path, components: Path, whole: str
+    data: dict[str, object], *, origin: str, file: Path, components: Path, whole: str
 ) -> tuple[str, dict[str, object] | list[object]]:
     """The `call` and `args` in `data`, checked. `whole` is what the mapping they are in may have."""
     if "method" in data and "call" not in data:
@@ -119,7 +120,7 @@ def _call(
         args = {}
     if not isinstance(args, dict | list):
         raise InvalidInput(f"{origin}: `args` must be a mapping (by name) or a list (in order)")
-    resolved = resolve(args, origin=origin, here=here, components=components, where="args")
+    resolved = resolve(args, origin=origin, file=file, components=components, where="args")
     assert isinstance(resolved, dict | list)
     return call, resolved
 

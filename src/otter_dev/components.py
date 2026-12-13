@@ -13,8 +13,9 @@ it is used; `!id NAME` uses the scenario's component of that name (otter_dev.sce
 
 In three steps, each catching what it can as early as it can:
 
-1. Load: read the files, follow every `!ref`, read every `!env`/`!secret` from the environment (a
-   missing variable is an error).
+1. Load: read the files, follow every `!ref`, read every `!env`/`!secret` from the environment. A
+   variable that isn't set is noted; `check_set` makes it an error, so that what can't be run here can
+   still be shown.
 2. `check`: import every factory and match its config to its parameters. Arguments that contain
    no component are validated against their type hints now.
 3. `build` (async), bottom-up: a component's own components first, each a fresh instance; then its
@@ -50,6 +51,7 @@ __all__ = [
     "build_within",
     "check",
     "check_nested",
+    "check_set",
     "check_value",
     "close",
     "close_all",
@@ -61,6 +63,7 @@ __all__ = [
     "resolve",
     "validate_built",
     "validate_star_built",
+    "variables_in",
 ]
 
 _KEYS = {"factory", "config"}
@@ -72,7 +75,9 @@ class EnvValue:
     """`!env NAME`, read: recorded as its value."""
 
     name: str
-    value: str
+    value: str | None
+    """None if it isn't set."""
+    origin: str
 
 
 @dataclass(frozen=True)
@@ -80,7 +85,9 @@ class SecretValue:
     """`!secret NAME`, read: recorded as its name only."""
 
     name: str
-    value: str
+    value: str | None
+    """None if it isn't set."""
+    origin: str
 
 
 @dataclass(frozen=True)
@@ -99,6 +106,9 @@ class ComponentNode:
     factory: str
     config: dict[str, object]
     origin: str
+    """Where it is written, for error messages."""
+    file: Path
+    """The file it is written in."""
     function: Callable[..., object] | None = None
     signature: Signature | None = None
     data: dict[str, object] = field(default_factory=dict)
@@ -136,10 +146,10 @@ def _load_file(path: Path, components: Path, stack: tuple[Path, ...]) -> Compone
     if path in stack:
         cycle = " -> ".join(str(display_path(each)) for each in (*stack[stack.index(path) :], path))
         raise InvalidInput(f"components refer to each other in a cycle: {cycle}")
-    return _node(read_file(path), str(display_path(path)), path.parent, components, (*stack, path), where="")
+    return _node(read_file(path), str(display_path(path)), path, components, (*stack, path), where="")
 
 
-def _node(data: dict[str, object], origin: str, here: Path, components: Path, stack: tuple[Path, ...], *, where: str) -> ComponentNode:
+def _node(data: dict[str, object], origin: str, file: Path, components: Path, stack: tuple[Path, ...], *, where: str) -> ComponentNode:
     at = f"{origin} ({where})" if where else origin
     if "component" in data and "factory" not in data:
         raise InvalidInput(f"{at}: `component` is now called `factory`")
@@ -157,41 +167,51 @@ def _node(data: dict[str, object], origin: str, here: Path, components: Path, st
         raise InvalidInput(f"{at}: `config` must be a mapping of the factory's arguments")
     prefix = f"{where}.config" if where else "config"
     resolved = {
-        str(key): resolve(value, origin=origin, here=here, components=components, stack=stack, where=f"{prefix}.{key}")
+        str(key): resolve(value, origin=origin, file=file, components=components, stack=stack, where=f"{prefix}.{key}")
         for key, value in config.items()
     }
-    return ComponentNode(factory=factory.strip(), config=resolved, origin=at)
+    return ComponentNode(factory=factory.strip(), config=resolved, origin=at, file=file)
 
 
-def resolve(value: object, *, origin: str, here: Path, components: Path, stack: tuple[Path, ...] = (), where: str = "") -> object:
+def resolve(value: object, *, origin: str, file: Path, components: Path, stack: tuple[Path, ...] = (), where: str = "") -> object:
     """`value` with its tags followed: `!ref` and `!component` as ComponentNodes, `!id` as an IdUse,
-    `!env` and `!secret` read from the environment. Paths in `!ref` are relative to `here`."""
+    `!env` and `!secret` read from the environment. `file` is what it is written in: paths in `!ref`
+    are relative to its folder."""""
     if isinstance(value, Ref):
         try:
-            path = locate(value.target, folder=components, relative_to=here, what="component")
+            path = locate(value.target, folder=components, relative_to=file.parent, what="component")
         except InvalidInput as exc:
             raise InvalidInput(f"{origin} ({where}): {exc}") from exc
         return _load_file(path, components, stack)
     if isinstance(value, Inline):
-        return _node(value.value, origin, here, components, stack, where=where)
+        return _node(value.value, origin, file, components, stack, where=where)
     if isinstance(value, Id):
         return IdUse(value.name, f"{origin} ({where})")
     if isinstance(value, Env | Secret):
-        found = os.environ.get(value.name)
-        if found is None:
-            raise InvalidInput(f"{origin} ({where}): environment variable {value.name} is not set")
-        return EnvValue(value.name, found) if isinstance(value, Env) else SecretValue(value.name, found)
+        kind = EnvValue if isinstance(value, Env) else SecretValue
+        return kind(value.name, os.environ.get(value.name), f"{origin} ({where})")
     if isinstance(value, dict):
         return {
-            key: resolve(item, origin=origin, here=here, components=components, stack=stack, where=f"{where}.{key}")
+            key: resolve(item, origin=origin, file=file, components=components, stack=stack, where=f"{where}.{key}")
             for key, item in value.items()
         }
     if isinstance(value, list):
         return [
-            resolve(item, origin=origin, here=here, components=components, stack=stack, where=f"{where}[{index}]")
+            resolve(item, origin=origin, file=file, components=components, stack=stack, where=f"{where}[{index}]")
             for index, item in enumerate(value)
         ]
     return value
+
+
+def variables_in(value: object) -> Iterator[EnvValue | SecretValue]:
+    """Every `!env` and `!secret` in loaded data."""
+    if isinstance(value, EnvValue | SecretValue):
+        yield value
+    elif isinstance(value, ComponentNode):
+        yield from variables_in(value.config)
+    elif isinstance(value, dict | list | tuple):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from variables_in(item)
 
 
 def ids_in(value: object, *, nested: bool = True) -> Iterator[IdUse]:
@@ -244,6 +264,13 @@ def contains_component(value: object) -> bool:
     if isinstance(value, list | tuple):
         return any(contains_component(item) for item in value)
     return False
+
+
+def check_set(value: object) -> None:
+    """Make sure that every environment variable in loaded data is set."""
+    for each in variables_in(value):
+        if each.value is None:
+            raise InvalidInput(f"{each.origin}: environment variable {each.name} is not set")
 
 
 def check(node: ComponentNode) -> None:

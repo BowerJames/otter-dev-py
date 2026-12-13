@@ -6,3 +6,4 @@ __pycache__/
 .import_linter_cache/
 dist/
 tests/projects/*/local/runs/
+ui/node_modules/

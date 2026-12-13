@@ -26,15 +26,27 @@ from dataclasses import dataclass, field
 from os.path import normpath
 from pathlib import Path
 
+from pydantic import JsonValue
+
 from otter_dev import actions as actions_module
 from otter_dev.actions import Action, parse_action
-from otter_dev.components import ComponentNode, check, ids_in, load_component, plain, resolve
+from otter_dev.components import ComponentNode, check, check_set, ids_in, load_component, plain, resolve
 from otter_dev.errors import InvalidInput
-from otter_dev.files import Inline, Ref, is_id, locate, read_file
+from otter_dev.files import SUFFIXES, Inline, Ref, is_id, locate, read_file, read_tags
 from otter_dev.records import ScenarioRecord
+from otter_dev.runs import StoredRun, read_scenario
 from otter_dev.settings import Root, display_path
 
-__all__ = ["Scenario", "check_scenario", "is_scenario", "load_scenario", "parse_scenario", "to_record"]
+__all__ = [
+    "Scenario",
+    "check_scenario",
+    "find_scenarios",
+    "is_scenario",
+    "load_recorded",
+    "load_scenario",
+    "parse_scenario",
+    "to_record",
+]
 
 _KEYS = {"components", "actions"}
 
@@ -50,7 +62,7 @@ class Scenario:
     replaced: dict[str, str] = field(default_factory=dict)
     """The components given in place of the scenario's own, and what named their files."""
     rerun_of: str | None = None
-    """The id of the run it was read from, if it was."""
+    """The id of the run it was loaded from, if it was."""
 
 
 def is_scenario(data: dict[str, object]) -> bool:
@@ -82,11 +94,39 @@ def load_scenario(target: str, *, replace: Mapping[str, str], root: Root, cwd: P
         data,
         name=_name(path, root.scenarios),
         origin=str(display_path(path)),
-        here=path.parent,
+        file=path,
         root=root,
         replacements=replacements,
         replaced=replace,
     )
+
+
+def load_recorded(run: StoredRun, *, root: Root) -> Scenario:
+    """The scenario that `run` ran, from its run file alone."""
+    record = read_scenario(run)
+    origin = str(display_path(run.path))
+    actions: list[JsonValue] = [action.model_dump() for action in record.actions]
+    return parse_scenario(
+        {"components": read_tags(record.components, origin), "actions": read_tags(actions, origin)},
+        name=run.started.scenario or "run",
+        origin=origin,
+        file=run.path,
+        root=root,
+        replaced=run.started.set,
+        rerun_of=run.started.id,
+    )
+
+
+def find_scenarios(root: Root) -> list[tuple[str, Path]]:
+    """Every file in the root's scenarios/ that could be a scenario, with its name, in order. They
+    aren't read. Two files that differ only in their suffix have the same name."""
+    found = [
+        directory / name
+        for directory, _, names in root.scenarios.walk()
+        for name in names
+        if Path(name).suffix.lower() in SUFFIXES
+    ]
+    return sorted((_name(path, root.scenarios), path) for path in found)
 
 
 def _name(path: Path, folder: Path) -> str:
@@ -102,14 +142,14 @@ def parse_scenario(
     *,
     name: str,
     origin: str,
-    here: Path,
+    file: Path,
     root: Root,
     replacements: Mapping[str, ComponentNode] = {},
     replaced: Mapping[str, str] = {},
     rerun_of: str | None = None,
 ) -> Scenario:
-    """The scenario written as `data`, with its tags followed. Paths in it are relative to `here`;
-    `origin` says where it is written, for error messages."""
+    """The scenario written as `data`, with its tags followed. `file` is what it is written in: paths
+    are relative to its folder. `origin` says where it is, for error messages."""
     if unknown := sorted(set(data) - _KEYS):
         raise InvalidInput(f"{origin}: unknown keys {', '.join(unknown)}; a scenario has `components` and `actions`")
     written = data.get("components")
@@ -130,11 +170,11 @@ def parse_scenario(
             continue
         if not isinstance(value, Inline | Ref):
             raise InvalidInput(f"{origin} ({where}): write this as `!component {{factory: ..., config: ...}}` or `!ref FILE`")
-        node = resolve(value, origin=origin, here=here, components=root.components, where=where)
+        node = resolve(value, origin=origin, file=file, components=root.components, where=where)
         assert isinstance(node, ComponentNode)
         components[id] = node
     actions = [
-        parse_action(entry, origin=f"{origin}, action {number}", here=here, actions=root.actions, components=root.components)
+        parse_action(entry, origin=f"{origin}, action {number}", file=file, actions=root.actions, components=root.components)
         for number, entry in enumerate(entries or [], start=1)
     ]
     for action in actions:
@@ -169,7 +209,12 @@ def _in_order(components: dict[str, ComponentNode]) -> dict[str, ComponentNode]:
 
 
 def check_scenario(scenario: Scenario) -> None:
-    """Import every factory and check every argument that can be checked before building."""
+    """Make sure that every environment variable is set, import every factory, and check every
+    argument that can be checked before building."""
+    for node in scenario.components.values():
+        check_set(node)
+    for action in scenario.actions:
+        check_set(action.args)
     for node in scenario.components.values():
         check(node)
     for action in scenario.actions:

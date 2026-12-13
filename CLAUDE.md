@@ -8,7 +8,8 @@ interface (commands, file formats, exit codes, run-file lines); keep it in step 
 
 ```bash
 uv sync                 # install the tool and dev tools
-./scripts/check.sh      # mypy --strict, import layers, tests; run before declaring work done
+./scripts/check.sh      # mypy --strict, import layers, tests, the page (needs Node); run before declaring work done
+./scripts/build-ui.sh   # after changing ui/ or what the ui's server sends: types and page, both committed
 uv run pytest -q        # tests only
 uv run otter-dev --help
 ```
@@ -54,6 +55,10 @@ removes the sample's checked-in scenarios, components, actions and scratch code.
   or lifetimes.
 - **A run goes on while something keeps what it finds**: its run file, or a reader of stdout. Print
   through otter_dev.output, never with `print`.
+- **The ui shows what is there and keeps nothing.** Every request reads the files again through the same
+  code as the commands, so what it shows is what otter-dev would do. It never imports or runs the
+  project's code (an import contract and a test hold it to that). It listens on 127.0.0.1 only and
+  answers only to local names; everything recorded is drawn as text, never as HTML.
 - **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
   (`-y` otherwise).
 
@@ -77,8 +82,19 @@ src/otter_dev/
 ├── values.py       values as JSON
 ├── runs.py         writing a run file; finding, reading, selecting and removing runs
 ├── records.py      the run-file lines (pydantic models)
+├── ui/             `otter-dev ui`; imported by that command only, as its dependencies are optional
+│   ├── server.py   routes and who may ask; finding a port
+│   ├── views.py    scenarios and runs as the page gets them; no web code
+│   ├── models.py   what is sent; the page's types are generated from these
+│   ├── follow.py   a run file's lines, and new ones as they are written
+│   ├── browser.py  opening the page
+│   └── static/     the built page: never edit, run scripts/build-ui.sh
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml
 └── errors.py       InvalidInput, ProjectRaised
+ui/                 the page's source: React and TypeScript, built with Vite; not shipped
+├── src/api/        the server's answers: generated types, and reading them
+├── src/screens/    one for each address
+└── src/components/ diagram, timeline, values
 tests/
 ├── projects/sample/   a plain project (no otter-dev imports) with scenarios, components, actions, scratch
 ├── test_cli.py        end to end through the command, on a copy of the sample project
@@ -89,10 +105,11 @@ tests/
 ├── test_runs.py       runs list and clean; run files' names
 ├── test_scenarios.py  components and their ids, targets, --set, mistakes
 ├── test_scratch.py    code in the root's scratch/
+├── test_ui.py         the ui's server and command (the page's own tests are ui/src/*.test.tsx)
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
-import-linter enforces the layers (pyproject.toml): cli → runner | cleaning → scenarios → actions →
+import-linter enforces the layers (pyproject.toml): cli → ui → runner | cleaning → scenarios → actions →
 components → files | importing | logs | observe | output | values | sharing |
 signatures | runs → records | settings → errors.
 Modules in one layer must not import each other.
@@ -104,4 +121,6 @@ Modules in one layer must not import each other.
 - Tests run otter-dev in-process through the `otter` fixture (tests/conftest.py) on a fresh copy
   of the sample project. `scenario(project, COMPONENT, ACTION, ...)` in tests/support.py writes a
   scenario with one component from its files; add components and actions there as needed. The sample project must stay free of otter-dev imports.
+- To work on the page: `otter-dev ui --no-open` in a project, and `npm run dev` in ui/, which passes
+  requests on to it. Look at changes in a browser, in light and dark.
 - Async code is tested with `asyncio.run` (the tool has no pytest-asyncio dependency).

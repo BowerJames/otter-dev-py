@@ -37,6 +37,7 @@ __all__ = [
     "read_scenario",
     "remove_runs",
     "select_runs",
+    "split_running",
 ]
 
 _RUN_FILE = re.compile(
@@ -178,6 +179,12 @@ def select_runs(runs: list[StoredRun], *, now: datetime, older_than: timedelta |
     return selected
 
 
+def split_running(selected: list[StoredRun], *, now: datetime) -> tuple[list[StoredRun], list[StoredRun]]:
+    """`selected` as those that may be removed, and those kept because they may still be going."""
+    running = [run for run in selected if run.may_be_running(now)]
+    return [run for run in selected if not run.may_be_running(now)], running
+
+
 def remove_runs(selected: list[StoredRun]) -> None:
     for run in selected:
         if run.path.is_file() and not run.path.is_symlink():
@@ -194,8 +201,9 @@ def parse_age(text: str) -> timedelta:
 
 def _lines(path: Path) -> list[str]:
     """The lines of a run file. Not `splitlines`, which also splits at characters that JSON leaves
-    as they are inside a string, such as U+2028."""
-    return path.read_text(encoding="utf-8").removesuffix("\n").split("\n")
+    as they are inside a string, such as U+2028. The last one may be half written, even to the middle
+    of a character."""
+    return path.read_text(encoding="utf-8", errors="replace").removesuffix("\n").split("\n")
 
 
 def _factories(value: JsonValue) -> Iterator[str]:
@@ -223,7 +231,10 @@ def _scan(runs: Path, *, prefix: str = "") -> Iterator[StoredRun]:
         id = named["short"] or named["whole"]
         if not id.startswith(prefix[: len(id)]):
             continue
-        lines = _lines(path)
+        try:
+            lines = _lines(path)
+        except FileNotFoundError:  # removed since the folder was listed
+            continue
         try:
             started = RunStarted.model_validate_json(lines[0])
         except ValidationError:
