@@ -241,6 +241,10 @@ Runs a recorded run again with your code as it is now, and records it as a new r
 is left as it was. `ID` is the run's id, or enough of its start to tell it apart, such as the last part
 of the run file's name. Output and exit codes are those of `run`.
 
+The new run records the id of the one you named, as `rerun_of`, and `runs list` shows it. A rerun of a
+rerun names that rerun, so a chain can be followed back. Nothing depends on the earlier run still
+being there.
+
 The scenario comes from the run file alone, so it works after the files it was written in have changed
 or gone, and for runs that failed or were interrupted. What can differ from the first
 time, besides your code:
@@ -277,7 +281,7 @@ scenario comes first, written out in full, so a run file describes its run on it
 
 | `kind` | Fields |
 |---|---|
-| `run` | `id`, `started_at`, `scenario` (its name), `set` (what `--set` gave: ids and file names) |
+| `run` | `id`, `started_at`, `scenario` (its name), `set` (what `--set` gave: ids and file names), `rerun_of` (the id of the run it is a rerun of, or null) |
 | `scenario` | `components` (by id, in the order they are built), `actions` (each with `target`, `call`, `args`). As in a scenario file, with each `!ref` written as the `!component` it named |
 | `start` | `action`, `at` |
 | `log` | `action` (null while building or closing the scenario's components), `at`, `level`, `logger`, `message`, `traceback` |

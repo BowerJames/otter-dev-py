@@ -62,14 +62,22 @@ class RunFile:
     any thread, since a project can log from any."""
 
     def __init__(
-        self, folder: Path | None, echo: Callable[[BaseModel], None], *, scenario: str, replaced: dict[str, str]
+        self,
+        folder: Path | None,
+        echo: Callable[[BaseModel], None],
+        *,
+        scenario: str,
+        replaced: dict[str, str],
+        rerun_of: str | None,
     ) -> None:
         self.path: Path | None = None
         self._file: IO[str] | None = None
         self._echo = echo
         self._lock = threading.RLock()
         while True:
-            started = RunStarted(id=str(uuid.uuid4()), started_at=datetime.now(UTC), scenario=scenario, set=replaced)
+            started = RunStarted(
+                id=str(uuid.uuid4()), started_at=datetime.now(UTC), scenario=scenario, set=replaced, rerun_of=rerun_of
+            )
             if folder is None:
                 break
             folder.mkdir(parents=True, exist_ok=True)

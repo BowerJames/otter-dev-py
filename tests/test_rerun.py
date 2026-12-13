@@ -75,6 +75,19 @@ def test_a_rerun_can_be_rerun(project: Path, otter: Otter) -> None:
     assert otter("rerun", second[0]["id"], "--json").values[1] == second[1] == lines(first)[1]
 
 
+def test_a_rerun_names_the_run_it_came_from(project: Path, otter: Otter) -> None:
+    first = recorded_run(project, otter, "counter", "total")
+    assert lines(first)[0]["rerun_of"] is None and "rerun" not in otter("runs", "list").out
+    otter("rerun", run_id(first)[:8])  # the start of the id is enough; the whole of it is recorded
+    second = new_run(project, first)
+    assert second[0]["rerun_of"] == run_id(first)
+    first.unlink()
+    otter("rerun", second[0]["id"])
+    listed = otter("runs", "list").out.splitlines()
+    assert f"made (rerun of {second[0]['id'][:8]})" in listed[0]
+    assert f"made (rerun of {second[0]['rerun_of'][:8]})" in listed[1]
+
+
 def test_secrets_are_read_again_and_env_is_not(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SAMPLE_BASE_URL", "https://one.test")
     monkeypatch.setenv("SAMPLE_API_KEY", "key-1234567890")

@@ -113,8 +113,9 @@ def rerun(
 ) -> int:
     """Run a recorded run again, with the code as it is now, as a new run.
 
-    The scenario comes from the run file, so the files it was written in may have changed or gone. Each !secret is read from the environment again; each !env is the value
-    recorded.
+    The scenario comes from the run file, so the files it was written in may have changed or gone.
+    Each !secret is read from the environment again; each !env is the value recorded. The new run
+    records the id of the one it is a rerun of.
 
     Parameters
     ----------
@@ -362,11 +363,12 @@ def _remove(paths: list[Path], what: str, remove: Callable[[], None], *, dry_run
 
 
 def _describe(found: StoredRun) -> str:
-    name = found.started.scenario or "-"
-    replaced = " ".join(f"{id}={file}" for id, file in found.started.set.items())
+    name = " ".join([found.started.scenario or "-", *(f"{id}={file}" for id, file in found.started.set.items())])
+    if found.started.rerun_of is not None:
+        name += f" (rerun of {found.started.rerun_of[:8]})"
     actions = len(found.scenario.actions) if found.scenario is not None else "-"
     return (
-        f"{found.started.started_at:%Y-%m-%d %H:%M:%S}  {found.status:<11}  {f'{name} {replaced}'.strip():<40}  "
+        f"{found.started.started_at:%Y-%m-%d %H:%M:%S}  {found.status:<11}  {name:<40}  "
         f"{actions:>2} actions  {found.lines:>5} lines  {display_path(found.path)}"
     )
 

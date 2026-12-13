@@ -43,7 +43,7 @@ removes the sample's checked-in scenarios, components, actions and scratch code.
   its value, `!secret` as `{"!secret": NAME}`. Never write a secret value. `rerun` depends on this: it
   runs a run file's scenario alone, so whatever a run starts from must be in there. The names in the
   `run` line (the scenario's, and the files given with `--set`) are labels: never look anything up by
-  them.
+  them. Nor may a run depend on the one its `rerun_of` names, which may be gone.
 - **Tags are otter-dev's business only.** They are resolved before the project is called and
   impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
   recorded).

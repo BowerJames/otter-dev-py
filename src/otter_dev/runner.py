@@ -15,8 +15,9 @@ The project's exceptions are observations: recorded, and the run stops with stat
 input that turns out not to fit (a built instance of the wrong type, an action the component
 doesn't have) is recorded too, then raised as InvalidInput.
 
-A rerun differs only in step 1: the scenario comes from a run file. `!secret`s are read from the
-environment again, since only their names were recorded; `!env`s are the values recorded.
+A rerun differs only in step 1: the scenario comes from a run file, and the new run records
+that run's id. `!secret`s are read from the environment again, since only their names were recorded;
+`!env`s are the values recorded.
 """
 
 import asyncio
@@ -74,6 +75,7 @@ def plan_rerun(run_id: str, *, root: Root) -> Scenario:
         here=root.runs,
         root=root,
         replaced=stored.started.set,
+        rerun_of=stored.started.id,
     )
     check_scenario(scenario)
     return scenario
@@ -93,7 +95,7 @@ async def run(
     `echo` receives every line, `on_value` each item and each result that isn't None, `on_action`
     each action as it starts, and `on_start` the run file's path once it exists. `log_level` sets the
     root logger's."""
-    file = RunFile(runs, echo, scenario=scenario.name, replaced=scenario.replaced)
+    file = RunFile(runs, echo, scenario=scenario.name, replaced=scenario.replaced, rerun_of=scenario.rerun_of)
     status: Status = "ok"
     message: str | None = None
     failure: Failure | None = None

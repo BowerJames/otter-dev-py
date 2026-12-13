@@ -1,7 +1,7 @@
 """The run file: `<root>/runs/<scenario>_<time>_<id>.jsonl`, one JSON object per line, each with a
 `kind`.
 
-    run         the run's id, when it started, and the scenario's name
+    run         the run's id, when it started, the scenario's name, and the run it is a rerun of
     scenario    the scenario, written out in full: its components, and its actions in order
     start       an action starts
     log         something logged through Python's logging, in order with the lines around it
@@ -13,7 +13,8 @@
 The scenario line comes before anything is built or called, and is a scenario as a file could hold
 it, with nothing left in other files: `!ref` is written as the `!component` it named, an action from
 a file as its call and arguments, `!env` as its value, `!secret` as `{"!secret": NAME}`. The names in
-the `run` line are labels for people; nothing is looked up by them. A file without an `end` line
+the `run` line are labels for people; nothing is looked up by them, and the run that `rerun_of` names
+may be gone. A file without an `end` line
 belongs to a run still going, or one that died.
 """
 
@@ -51,6 +52,7 @@ class RunStarted(_Line):
     started_at: datetime = Field(description="When the run started (UTC).")
     scenario: str | None = Field(default=None, description="The scenario's name.")
     set: dict[str, str] = Field(default={}, description="The components given with --set, and their files.")
+    rerun_of: str | None = Field(default=None, description="The id of the run that this is a rerun of.")
 
 
 class ActionRecord(BaseModel):

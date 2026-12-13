@@ -49,6 +49,8 @@ class Scenario:
     actions: list[Action]
     replaced: dict[str, str] = field(default_factory=dict)
     """The components given in place of the scenario's own, and what named their files."""
+    rerun_of: str | None = None
+    """The id of the run it was read from, if it was."""
 
 
 def is_scenario(data: dict[str, object]) -> bool:
@@ -104,6 +106,7 @@ def parse_scenario(
     root: Root,
     replacements: Mapping[str, ComponentNode] = {},
     replaced: Mapping[str, str] = {},
+    rerun_of: str | None = None,
 ) -> Scenario:
     """The scenario written as `data`, with its tags followed. Paths in it are relative to `here`;
     `origin` says where it is written, for error messages."""
@@ -140,7 +143,7 @@ def parse_scenario(
     for use in ids_in([*components.values(), *(action.args for action in actions)]):
         if use.name not in components:
             raise InvalidInput(f"{use.origin}: the scenario has no component {use.name!r}; it has {_listing(components)}")
-    return Scenario(name=name, components=_in_order(components), actions=actions, replaced=dict(replaced))
+    return Scenario(name=name, components=_in_order(components), actions=actions, replaced=dict(replaced), rerun_of=rerun_of)
 
 
 def _listing(components: Mapping[str, object]) -> str:
