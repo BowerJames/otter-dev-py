@@ -1,4 +1,3 @@
-import "@xyflow/react/dist/style.css";
 import "./page.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

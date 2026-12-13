@@ -81,6 +81,7 @@ def test_a_setup_is_shown_without_its_code_or_environment(client: TestClient, pr
         "config": {"own": {"!component": {"factory": "c:d", "config": {}}}},
         "file": here,
         "uses": [],
+        "note": None,
     }
     assert user["uses"] == ["made"] and user["config"] == {
         "of": [{"!id": "made"}],
@@ -113,6 +114,86 @@ def test_a_scenario_has_only_its_own_runs(client: TestClient, project: Path, ott
     broken = get(client, "/api/scenarios/broken:without-components")
     assert broken["setup"] is None and "`components` must be" in broken["error"]
     assert client.get("/api/scenarios/nope").status_code == 404
+
+
+NOTED = """\
+# What this is for.
+components:
+  it: !ref noted     # the one that counts
+  other: !component {factory: "sample_things:Counter", config: {start: !env UI_START}}
+actions:
+  - {target: it, action: noted}     # gives 10
+  - {target: other, call: total}
+"""
+
+
+@pytest.fixture
+def noted(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("UI_START", "1")
+    write(project, "components/noted.yaml", "# Starts at ten.\nfactory: sample_things:Counter\nconfig: {start: 10}\n")
+    write(project, "actions/noted.yaml", "# Only looks.\ncall: total\n")
+    return write(project, "scenarios/noted.yaml", NOTED)
+
+
+def test_notes_come_from_every_file(client: TestClient, noted: Path) -> None:
+    found = get(client, "/api/scenarios/noted")["setup"]
+    assert found["about"] == "What this is for."
+    assert [each["note"] for each in found["components"]] == ["the one that counts\nStarts at ten.", None]
+    assert [each["note"] for each in found["actions"]] == ["gives 10\nOnly looks.", None]
+    listed = {each["name"]: each["about"] for each in get(client, "/api/scenarios")}
+    assert listed["noted"] == "What this is for." and listed["count"] is None
+
+
+def test_the_files_of_a_scenario(client: TestClient, project: Path, noted: Path) -> None:
+    write(project, "components/outer.yaml", "factory: a:b\nconfig: {in: !ref ./noted.yaml, gone: !ref nowhere}\n")
+    noted.write_text(NOTED.replace("!ref noted ", "!ref outer "))
+    found = get(client, "/api/scenarios/noted")
+    assert "no component 'nowhere'" in found["error"] and found["setup"] is None
+    folder = "local/components"
+    assert [(file["path"], file["links"]) for file in found["files"]] == [
+        (
+            "local/scenarios/noted.yaml",
+            [
+                {"kind": "component", "name": "outer", "path": f"{folder}/outer.yaml"},
+                {"kind": "action", "name": "noted", "path": "local/actions/noted.yaml"},
+            ],
+        ),
+        (f"{folder}/outer.yaml", [{"kind": "component", "name": "./noted.yaml", "path": f"{folder}/noted.yaml"}]),
+        (f"{folder}/noted.yaml", []),
+        ("local/actions/noted.yaml", []),
+    ]
+    assert found["files"][0]["text"] == noted.read_text()
+    noted.write_text("components: [")
+    broken = get(client, "/api/scenarios/noted")
+    assert broken["error"] is not None and broken["files"][0]["text"] == "components: ["
+
+
+def test_which_run_is_of_the_scenario_as_it_is(
+    client: TestClient, project: Path, otter: Otter, noted: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its notes are shown beside no other: what they say may not be about what was run then."""
+
+    def newest() -> Any:
+        return get(client, f"/api/runs/{get(client, '/api/runs')[0]['id']}")
+
+    assert get(client, "/api/scenarios/noted")["as_it_is"] is None
+    assert otter("run", "noted").code == 0
+    first = newest()
+    assert get(client, "/api/scenarios/noted")["as_it_is"] == first["run"]["id"] and first["has_notes"]
+    assert first["setup"]["about"] == "What this is for." and first["setup"]["actions"][0]["note"] == "gives 10\nOnly looks."
+
+    assert otter("run", "noted", "--set", "it=async-counter").code == 0
+    assert get(client, "/api/scenarios/noted")["as_it_is"] == first["run"]["id"]  # not the newest: it ran something else
+    assert not newest()["has_notes"] and newest()["setup"]["about"] is None
+
+    noted.write_text(NOTED.replace("gives 10", "gives ten"))  # a comment changes nothing that is run
+    monkeypatch.delenv("UI_START")  # nor does the environment change how it is written
+    assert get(client, "/api/scenarios/noted")["as_it_is"] == first["run"]["id"]
+    write(project, "components/noted.yaml", "factory: sample_things:Counter\nconfig: {start: 11}\n")
+    assert get(client, "/api/scenarios/noted")["as_it_is"] is None
+    assert not get(client, f"/api/runs/{first['run']['id']}")["has_notes"]
+    noted.unlink()
+    assert not get(client, f"/api/runs/{first['run']['id']}")["has_notes"]
 
 
 # --- Runs ----------------------------------------------------------------------------------

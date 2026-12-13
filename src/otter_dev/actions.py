@@ -58,6 +58,8 @@ class Action:
     origin: str
     file: str | None
     """What named the file its call is in (a reference or path, as given), if it is in one."""
+    path: Path
+    """The file its call is in: that one, or the scenario's."""
 
 
 def is_action(data: dict[str, object]) -> bool:
@@ -85,7 +87,7 @@ def parse_action(entry: object, *, origin: str, file: Path, actions: Path, compo
     assert isinstance(target, str)
     if "action" not in data:
         call, args = _call(data, origin=origin, file=file, components=components, whole="`target`, `call` and `args`")
-        return Action(target=target, call=call, args=args, origin=origin, file=None)
+        return Action(target=target, call=call, args=args, origin=origin, file=None, path=file)
     named = data.pop("action")
     if data:
         raise InvalidInput(f"{origin}: `action` names a file that has the call, so {', '.join(sorted(data))} can't be given too")
@@ -98,7 +100,7 @@ def parse_action(entry: object, *, origin: str, file: Path, actions: Path, compo
         raise InvalidInput(f"{origin}: {exc}") from exc
     origin = f"{origin}, {display_path(path)}"
     call, args = _call(data, origin=origin, file=path, components=components, whole="`call` and `args`")
-    return Action(target=target, call=call, args=args, origin=origin, file=named)
+    return Action(target=target, call=call, args=args, origin=origin, file=named, path=path)
 
 
 def _call(

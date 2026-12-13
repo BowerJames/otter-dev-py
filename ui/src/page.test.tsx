@@ -1,11 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Line, Setup } from "./api/client";
+import type { File, Line, Setup } from "./api/client";
 import { Exact, parse } from "./api/exact";
-import { arrange } from "./components/Diagram";
-import { Timeline } from "./components/Timeline";
-import { Value } from "./components/Value";
+import { Files } from "./components/Files";
+import { Parts } from "./components/Parts";
+import { Steps } from "./components/Steps";
+import { peek, Value } from "./components/Value";
+import { parts } from "./parts";
 import { stages } from "./timeline";
 import { duration } from "./words";
 
@@ -28,7 +30,7 @@ describe("numbers are shown as the run file has them", () => {
     expect(found.id).toBeInstanceOf(Exact);
   });
   it("draws them", () => {
-    render(<Value value={parse('{"id": 12345678901234567890, "deep": [[1.0]]}')} />);
+    render(<Value value={parse('{"id": 12345678901234567890, "deep": [[1.0]]}')} open={3} />);
     expect(screen.getByText("12345678901234567890")).toBeTruthy();
     expect(screen.getByText("1.0")).toBeTruthy();
   });
@@ -65,10 +67,10 @@ describe("a run's stages", () => {
   });
 });
 
-describe("the timeline", () => {
+describe("what happened in each step", () => {
   it("filters logs by level, keeping levels it doesn't know", () => {
     const lines = [start(1), log(1, "DEBUG", "fine detail"), log(1, "NOTICE", "their own"), log(1, "ERROR", "bad"), result(1, 3)];
-    render(<Timeline following={{ lines, over: true }} setup={null} />);
+    render(<Steps following={{ lines, over: true }} actions={null} />);
     expect(screen.getByText("fine detail")).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "WARNING" } });
     expect(screen.queryByText("fine detail")).toBeNull();
@@ -77,18 +79,18 @@ describe("the timeline", () => {
   });
   it("shows both ends of a long action, and the rest when asked", () => {
     const lines = [start(1), ...Array.from({ length: 1000 }, (_, index) => item(1, `item ${index}`))];
-    render(<Timeline following={{ lines, over: false }} setup={null} />);
+    render(<Steps following={{ lines, over: false }} actions={null} />);
     expect(screen.getByText("item 0")).toBeTruthy();
     expect(screen.getByText("item 999")).toBeTruthy();
     expect(screen.queryByText("item 500")).toBeNull();
     fireEvent.click(screen.getByText(/400 entries not shown/));
     expect(screen.getAllByText(/^item \d+$/)).toHaveLength(1000);
   });
-  it("shows what has no JSON form by its repr, and null when that is what was returned", () => {
+  it("shows what has no JSON form by its repr, and says when nothing was returned", () => {
     const lines: Line[] = [start(1), { kind: "item", action: 1, at, value: null, repr: "<Thing>" }, result(1, null, 1)];
-    render(<Timeline following={{ lines, over: true }} setup={null} />);
+    render(<Steps following={{ lines, over: true }} actions={null} />);
     expect(screen.getByText("<Thing>")).toBeTruthy();
-    expect(screen.getByText("null")).toBeTruthy();
+    expect(screen.getByText("nothing")).toBeTruthy();
   });
 });
 
@@ -108,32 +110,115 @@ describe("values", () => {
   });
   it("are tags only in a setup", () => {
     const { container, rerender } = render(<Value value={{ "!id": "abort" }} tags />);
-    expect(container.querySelector(".v-tag")?.textContent).toBe("!id abort");
+    expect(container.querySelector(".part-link")?.textContent).toBe("→ abort");
     rerender(<Value value={{ "!id": "abort" }} />);
-    expect(container.querySelector(".v-tag")).toBeNull();
+    expect(container.querySelector(".part-link")).toBeNull();
   });
   it("can be folded, and are cut short until asked for", () => {
-    render(<Value value={{ list: Array.from({ length: 150 }, (_, index) => `entry number ${index}`) }} />);
+    render(<Value value={Array.from({ length: 150 }, (_, index) => `entry number ${index}`)} />);
     expect(screen.queryByText("entry number 149")).toBeNull();
     fireEvent.click(screen.getByText(/show more/));
     expect(screen.getByText("entry number 149")).toBeTruthy();
-    fireEvent.click(screen.getByText("[150]"));
+    fireEvent.click(screen.getByText("150 items"));
     expect(screen.queryByText("entry number 0")).toBeNull();
   });
 });
 
-it("draws an arrow from a component to each one it uses", () => {
-  const component = (id: string, uses: string[]) => ({ id, uses, factory: "a:b", config: {}, file: null });
-  const setup: Setup = {
-    components: [component("abort", []), component("loop", ["abort"])],
-    actions: [{ target: "loop", call: "run", args: {}, file: null, uses: [] }],
-    variables: [],
-  };
-  const { nodes, edges } = arrange(setup);
-  expect(edges.map(({ source, target }) => [source, target])).toEqual([["loop", "abort"]]);
-  const x = Object.fromEntries(nodes.map(({ id, position }) => [id, position.x]));
-  expect(x.loop).toBeLessThan(x.abort!);
-  expect(nodes.find(({ id }) => id === "loop")?.data.actions).toEqual([1]);
+it("shows the start of what is folded, without going through all of it", () => {
+  expect(peek({ a: [1, "x"], b: null, c: {} })).toBe('{a: [1, "x"], b: null, c: {}}');
+  const tagged = { "!component": { factory: "a:make", config: { to: { "!id": "log" }, key: { "!secret": "KEY" } } } };
+  expect(peek([tagged], true)).toBe("[make {to: → log, key: !secret KEY}]");
+  const long = peek(Array.from({ length: 1_000_000 }, (_, index) => index));
+  expect(long).toMatch(/^\[0, 1, 2, .* …$/);
+  expect(long.length).toBeLessThan(170);
+});
+
+const component = (id: string, uses: string[], note: string | null = null) => ({ id, uses, factory: "a.b:make", config: {}, file: null, note });
+const action = (target: string, call: string, note: string | null = null) => ({ target, call, args: {}, file: null, uses: [], note });
+const setup: Setup = {
+  about: null,
+  components: [component("abort", [], "set by the loop"), component("model", []), component("loop", ["abort", "model"]), component("other", ["loop", "abort"])],
+  actions: [action("loop", "run", "stops early"), action("abort", "is_set"), action("loop", "close")],
+  variables: [],
+};
+
+describe("the parts", () => {
+  it("come after everything that uses them", () => {
+    expect(parts(setup).map(({ id, usedBy, steps, isMain }) => [id, usedBy, steps, isMain])).toEqual([
+      ["other", [], [], true],
+      ["loop", ["other"], [1, 3], false],
+      ["abort", ["loop", "other"], [2], false],
+      ["model", ["loop"], [], false],
+    ]);
+  });
+  it("light up with every mention of them, and open when one is followed", () => {
+    Element.prototype.scrollIntoView = () => {};
+    const { container } = render(
+      <>
+        <Steps actions={setup.actions} following={null} />
+        <Parts setup={setup} home={null} />
+      </>,
+    );
+    const part = container.querySelector<HTMLDetailsElement>("#part-abort")!;
+    const name = container.querySelector(".step .part-link[data-part=abort]")!;
+    fireEvent.mouseEnter(name);
+    expect(part.classList.contains("lit")).toBe(true);
+    fireEvent.mouseLeave(name);
+    expect(container.querySelectorAll(".lit")).toHaveLength(0);
+    part.open = false;
+    fireEvent.click(name);
+    expect(part.open).toBe(true);
+    expect(part.textContent).toContain("set by the loop");
+  });
+});
+
+describe("the steps", () => {
+  const texts = (container: HTMLElement) => [...container.querySelectorAll(".step")].map((each) => each.textContent);
+  it("are shown without a run", () => {
+    const { container } = render(<Steps actions={setup.actions} following={null} />);
+    expect(texts(container)).toEqual(["1loop.run notestops early", "2abort.is_set ", "3loop.close "]);
+  });
+  it("say which weren't reached, once the run is over", () => {
+    const lines: Line[] = [start(1), result(1, 3), start(2), { kind: "error", during: "action", action: 2, type: "E", message: "boom", duration_seconds: 0 }];
+    const { container, rerender } = render(<Steps actions={setup.actions} following={{ lines, over: true }} />);
+    expect(texts(container)[0]).toContain("returned3");
+    expect(texts(container)[1]).toContain("boom");
+    expect(texts(container)[1]).not.toContain("didn't finish");
+    expect(texts(container)[2]).toContain("not reached");
+    rerender(<Steps actions={setup.actions} following={{ lines: [start(1)], over: false }} />);
+    expect(texts(container)[0]).toContain("going on");
+    expect(texts(container)[2]).not.toContain("not reached");
+    rerender(<Steps actions={setup.actions} following={{ lines: [start(1)], over: true }} />);
+    expect(texts(container)[0]).toContain("didn't finish");
+  });
+  it("show a log message that is JSON as what it says", () => {
+    const lines = [start(1), log(1, "INFO", '{"type": "blocked", "id": 1.0}'), log(1, "INFO", "{not json}"), result(1, null)];
+    const { container } = render(<Steps actions={setup.actions} following={{ lines, over: true }} />);
+    expect(container.querySelector(".row .v-key")?.textContent).toBe("type: ");
+    expect(container.textContent).toContain("1.0");
+    expect(screen.getByText("{not json}").className).toBe("message");
+  });
+});
+
+describe("the file", () => {
+  const files: File[] = [
+    {
+      path: "s.yaml",
+      text: '# what it is for\na: !ref x:y  # this one\nb: "no # comment"\nc: {action: do}\nd: !ref gone\n',
+      links: [{ kind: "component", name: "x:y", path: "x/y.yaml" }, { kind: "action", name: "do", path: "do.yaml" }],
+    },
+    { path: "x/y.yaml", text: "factory: a:b\nself: !ref ./y.yaml\n", links: [{ kind: "component", name: "./y.yaml", path: "x/y.yaml" }] },
+    { path: "do.yaml", text: "call: go\n", links: [] },
+  ];
+  it("is as written, and opens the files it names in place", () => {
+    const { container } = render(<Files files={files} />);
+    expect([...container.querySelectorAll(".source-line")].map((each) => each.textContent)).toEqual(files[0]!.text.trimEnd().split("\n"));
+    expect([...container.querySelectorAll(".note")].map((each) => each.textContent?.trim())).toEqual(["# what it is for", "# this one"]);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button")[0]!);
+    expect(container.textContent).toContain("factory: a:b");
+    expect(screen.getAllByRole("button")).toHaveLength(2); // one that names itself doesn't open forever
+  });
 });
 
 it("says how long in words", () => {

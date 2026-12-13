@@ -313,10 +313,33 @@ one it refuses unless `-y` is given.
 otter-dev ui [--port N] [--no-open]
 ```
 
-Shows the root's scenarios (their components, how those are wired, and their actions) and runs (what
-happened, action by action, and the setup each one ran). A run still going is followed as it is
-written, and one started in a terminal appears by itself. Addresses stay the same, so one can be
-passed on: `http://localhost:4747/runs/3f2a9c1e`.
+Shows the root's scenarios and runs. A scenario's page has its steps, with what came of each in the
+newest run of it, beside the parts it is made of: point at a part's name to see where else it is, and
+follow it to its description. Its other tab is the file as written, where a `!ref` opens in place. A
+run's page is laid out the same way.
+
+**Write comments: they are shown.** The one at the top of a scenario says what it is for. One above a
+component or action, or beside it, is shown with it, as is the one at the top of a component or action
+file. In an action's, say what you expect:
+
+```yaml
+# Stopping a loop: it ends after the turn it is in.
+components:
+  abort: !component {factory: asyncio:Event}   # set by the loop itself
+  # ...
+actions:
+  - {target: loop, call: run}                  # two turns, then aborted
+```
+
+They are notes: nothing checks them. Comments inside a config are only in the file, and from TOML only
+the one at the top is read.
+
+What happened, and the notes beside it, are only put together if they are about the same thing. If the
+scenario, or a file it names, has changed since it was run, its page says so and shows no outcome until
+it is run again, and the older run's page has no notes.
+
+A run still going is followed as it is written, and one started in a terminal appears by itself.
+Addresses stay the same, so one can be passed on: `http://localhost:4747/runs/3f2a9c1e`.
 
 It needs `otter-dev[ui]` in place of `otter-dev`; every other command works without. It uses port 4747,
 or the first free one after it, prints the address, opens a browser (`--no-open`: doesn't), and goes on

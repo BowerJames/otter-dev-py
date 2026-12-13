@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 __all__ = [
+    "File",
+    "Link",
     "Project",
     "Run",
     "RunDetail",
@@ -36,10 +38,11 @@ class SetupComponent(_Model):
     id: str
     factory: str
     config: JsonValue = Field(
-        description="Its arguments, with tags as one-key mappings. A `!component` in it also has a `file`, if it is in another."
+        description="Its arguments, with tags as one-key mappings. A `!component` in it also has a `file`, if it is in another, and its `note`."
     )
     file: str | None = Field(description="The file it is written in. None for a run's: its run file has all of it.")
     uses: list[str] = Field(description="The ids it uses, anywhere in its config.")
+    note: str | None = Field(description="The comments on it, in the scenario and at the top of its own file.")
 
 
 class SetupAction(_Model):
@@ -48,6 +51,7 @@ class SetupAction(_Model):
     args: JsonValue
     file: str | None = Field(description="What names the file its call is in, if it is in one.")
     uses: list[str] = Field(description="The ids its arguments use.")
+    note: str | None = Field(description="The comments on it, in the scenario and at the top of its own file.")
 
 
 class Variable(_Model):
@@ -62,6 +66,7 @@ class Variable(_Model):
 class Setup(_Model):
     """What a scenario builds and does, from its files or from a run file."""
 
+    about: str | None = Field(description="The comment at the top of the scenario's file.")
     components: list[SetupComponent] = Field(description="In the order they are built.")
     actions: list[SetupAction]
     variables: list[Variable]
@@ -85,6 +90,9 @@ class Run(_Model):
 class RunDetail(_Model):
     run: Run
     setup: Setup | None
+    has_notes: bool = Field(
+        description="Whether the setup has the notes of the scenario's file. A run file has none, so only if the scenario is still as it was run."
+    )
     setup_error: str | None = Field(description="Why there is no setup, if it was recorded but can't be read.")
     original: Run | None = Field(description="The run it is a rerun of, if that is still there.")
     reruns: list[Run]
@@ -93,6 +101,7 @@ class RunDetail(_Model):
 class ScenarioSummary(_Model):
     name: str
     path: str
+    about: str | None
     error: str | None
     components: int
     actions: int
@@ -100,9 +109,25 @@ class ScenarioSummary(_Model):
     last_run: Run | None
 
 
+class Link(_Model):
+    """Where a file names another one."""
+
+    kind: Literal["component", "action"]
+    name: str = Field(description="As written: a reference or a path.")
+    path: str
+
+
+class File(_Model):
+    path: str
+    text: str
+    links: list[Link]
+
+
 class ScenarioDetail(_Model):
     name: str
     path: str
     error: str | None
     setup: Setup | None
+    files: list[File] = Field(description="The scenario's file, and then each one it is written in besides.")
     runs: list[Run] = Field(description="Every run of a scenario with this name, newest first.")
+    as_it_is: str | None = Field(description="The id of the newest run of the scenario as it is now, if there is one.")

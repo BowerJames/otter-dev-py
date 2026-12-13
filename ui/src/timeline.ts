@@ -1,4 +1,5 @@
 import type { Line, Logged } from "./api/client";
+import { parse } from "./api/exact";
 
 export type Entry = Extract<Line, { kind: "item" | "log" | "error" }>;
 export type Result = Extract<Line, { kind: "result" }>;
@@ -52,4 +53,14 @@ export type Level = (typeof LEVELS)[number];
 export function isShown(log: Logged, least: Level): boolean {
   const level = LEVELS.indexOf(log.level as Level);
   return level === -1 || level >= LEVELS.indexOf(least);
+}
+
+/** What a log message says, if it is a mapping or list written as JSON; null if it is only text. */
+export function asData(message: string): object | null {
+  if (!/^\s*[[{]/.test(message)) return null;
+  try {
+    return parse(message) as object;
+  } catch {
+    return null;
+  }
 }

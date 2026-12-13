@@ -2,10 +2,10 @@ import { Link, useParams } from "react-router";
 
 import { useLines, useRun, type RunDetail } from "../api/client";
 import { Loaded } from "../components/Loaded";
+import { Parts } from "../components/Parts";
 import { RunTable, seconds } from "../components/RunTable";
-import { SetupView } from "../components/SetupView";
 import { Status } from "../components/Status";
-import { Timeline } from "../components/Timeline";
+import { Steps } from "../components/Steps";
 import { duration, short, when } from "../words";
 import { scenarioPath } from "./Scenarios";
 
@@ -20,7 +20,7 @@ export function Run() {
 }
 
 function Detail({ detail }: { detail: RunDetail }) {
-  const { run, setup, setup_error, original, reruns } = detail;
+  const { run, setup, has_notes, setup_error, original, reruns } = detail;
   const following = useLines(run.id);
   return (
     <>
@@ -28,6 +28,7 @@ function Detail({ detail }: { detail: RunDetail }) {
         {run.scenario !== null ? <Link to={scenarioPath(run.scenario)}>{run.scenario}</Link> : "Run"}{" "}
         <span className="code quiet">{short(run.id)}</span> <Status run={run} />
       </h1>
+      {setup?.about != null && <p className="about note">{setup.about}</p>}
       <p className="facts">
         <span title={run.started_at}>{when(run.started_at)}</span>
         {run.ended_at !== null && <span>took {duration(seconds(run.started_at, run.ended_at))}</span>}
@@ -53,16 +54,19 @@ function Detail({ detail }: { detail: RunDetail }) {
         {setup && <span className="code quiet">otter-dev rerun {short(run.id)}</span>}
       </p>
       {run.error !== null && <p className="problem">{run.error}</p>}
-      <Timeline following={following} setup={setup} />
-      {setup && (
-        <details className="fold">
-          <summary>
-            <h2>The setup it ran</h2>
-          </summary>
-          <SetupView setup={setup} />
-        </details>
-      )}
-      {setup_error !== null && <p className="problem">The setup it ran can't be shown: {setup_error}</p>}
+      {setup_error !== null && <p className="problem">What it ran can't be shown: {setup_error}</p>}
+      <div className={setup ? "columns" : ""}>
+        <section>
+          <Steps actions={setup?.actions ?? null} following={following}>
+            {setup && !has_notes && run.scenario !== null && <span className="quiet">without notes, as the scenario isn't what it was then</span>}
+          </Steps>
+        </section>
+        {setup && (
+          <section>
+            <Parts setup={setup} home={null} />
+          </section>
+        )}
+      </div>
       {reruns.length > 0 && (
         <>
           <h2>Reruns</h2>

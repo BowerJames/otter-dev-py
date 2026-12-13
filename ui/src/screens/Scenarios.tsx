@@ -28,10 +28,11 @@ export function Scenarios() {
                 </tr>
               </thead>
               <tbody>
-                {scenarios.map(({ name, path, error, components, actions, runs, last_run }) => (
+                {scenarios.map(({ name, path, about, error, components, actions, runs, last_run }) => (
                   <tr key={path}>
                     <td>
                       <Link to={scenarioPath(name)}>{name}</Link>
+                      {about !== null && <div className="quiet small two-lines">{about}</div>}
                       {error !== null && <div className="problem small">{error}</div>}
                     </td>
                     <td className="number">{error === null && components}</td>

@@ -77,6 +77,7 @@ src/otter_dev/
 ├── logs.py         capturing what the project logs, without changing how it logs
 ├── sharing.py      keeping a component used by its id the same object while arguments are checked
 ├── output.py       printing, to readers that may go away
+├── notes.py        the comments in a file, by what they are about; only shown, never run or recorded
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
@@ -94,12 +95,13 @@ src/otter_dev/
 ui/                 the page's source: React and TypeScript, built with Vite; not shipped
 ├── src/api/        the server's answers: generated types, and reading them
 ├── src/screens/    one for each address
-└── src/components/ diagram, timeline, values
+└── src/components/ steps, parts, files, values
 tests/
 ├── projects/sample/   a plain project (no otter-dev imports) with scenarios, components, actions, scratch
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_clean.py      clean
 ├── test_logs.py       what the project logs
+├── test_notes.py      which comment is about what
 ├── test_output.py     readers of stdout that go away
 ├── test_rerun.py      rerun
 ├── test_runs.py       runs list and clean; run files' names
@@ -110,7 +112,7 @@ tests/
 ```
 
 import-linter enforces the layers (pyproject.toml): cli → ui → runner | cleaning → scenarios → actions →
-components → files | importing | logs | observe | output | values | sharing |
+components → files | importing | logs | notes | observe | output | values | sharing |
 signatures | runs → records | settings → errors.
 Modules in one layer must not import each other.
 

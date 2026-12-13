@@ -214,6 +214,15 @@ export interface components {
             /** Duration Seconds */
             duration_seconds: number;
         };
+        /** File */
+        File: {
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
+            /** Links */
+            links: components["schemas"]["Link"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -242,6 +251,24 @@ export interface components {
             repr?: string | null;
         };
         JsonValue: unknown;
+        /**
+         * Link
+         * @description Where a file names another one.
+         */
+        Link: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "component" | "action";
+            /**
+             * Name
+             * @description As written: a reference or a path.
+             */
+            name: string;
+            /** Path */
+            path: string;
+        };
         /** Logged */
         Logged: {
             /**
@@ -338,6 +365,11 @@ export interface components {
             run: components["schemas"]["Run"];
             setup: components["schemas"]["Setup"] | null;
             /**
+             * Has Notes
+             * @description Whether the setup has the notes of the scenario's file. A run file has none, so only if the scenario is still as it was run.
+             */
+            has_notes: boolean;
+            /**
              * Setup Error
              * @description Why there is no setup, if it was recorded but can't be read.
              */
@@ -417,10 +449,20 @@ export interface components {
             error: string | null;
             setup: components["schemas"]["Setup"] | null;
             /**
+             * Files
+             * @description The scenario's file, and then each one it is written in besides.
+             */
+            files: components["schemas"]["File"][];
+            /**
              * Runs
              * @description Every run of a scenario with this name, newest first.
              */
             runs: components["schemas"]["Run"][];
+            /**
+             * As It Is
+             * @description The id of the newest run of the scenario as it is now, if there is one.
+             */
+            as_it_is: string | null;
         };
         /** ScenarioRecord */
         ScenarioRecord: {
@@ -448,6 +490,8 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+            /** About */
+            about: string | null;
             /** Error */
             error: string | null;
             /** Components */
@@ -463,6 +507,11 @@ export interface components {
          * @description What a scenario builds and does, from its files or from a run file.
          */
         Setup: {
+            /**
+             * About
+             * @description The comment at the top of the scenario's file.
+             */
+            about: string | null;
             /**
              * Components
              * @description In the order they are built.
@@ -490,6 +539,11 @@ export interface components {
              * @description The ids its arguments use.
              */
             uses: string[];
+            /**
+             * Note
+             * @description The comments on it, in the scenario and at the top of its own file.
+             */
+            note: string | null;
         };
         /** SetupComponent */
         SetupComponent: {
@@ -497,7 +551,7 @@ export interface components {
             id: string;
             /** Factory */
             factory: string;
-            /** @description Its arguments, with tags as one-key mappings. A `!component` in it also has a `file`, if it is in another. */
+            /** @description Its arguments, with tags as one-key mappings. A `!component` in it also has a `file`, if it is in another, and its `note`. */
             config: components["schemas"]["JsonValue"];
             /**
              * File
@@ -509,6 +563,11 @@ export interface components {
              * @description The ids it uses, anywhere in its config.
              */
             uses: string[];
+            /**
+             * Note
+             * @description The comments on it, in the scenario and at the top of its own file.
+             */
+            note: string | null;
         };
         /** ValidationError */
         ValidationError: {
