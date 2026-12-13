@@ -1,2 +1,2 @@
-component: sample_things:async_counter
+factory: sample_things:async_counter
 config: {start: 3}

@@ -1,16 +1,16 @@
-"""Reading component, action and scenario files, and the tags in them.
+"""Reading scenario, component and action files, and the tags in them.
 
 A file is YAML, JSON or TOML, chosen by its suffix. Five tags mark values that aren't plain data:
 
-    !ref a:b:c                        a component in a file: a reference below the root, or a path
-    !component {component, config}    a component written here
-    !shared ID                        the run's component with this id
+    !component {factory, config}      create an instance from imported code
+    !ref a:b:c                        create one from a component file: a reference, or a path
+    !id NAME                          the scenario's component with this id; creates nothing
     !env NAME                         the value of an environment variable
     !secret NAME                      the value of an environment variable that is never recorded
 
 In YAML they are tags; in every format (and in run files) a tag can also be written as a one-key
-mapping, `{"!ref": "a:b:c"}`. Reading gives plain data with a `Ref`, `Inline`, `Shared`, `Env`
-or `Secret` where each tag was.
+mapping, `{"!ref": "a:b:c"}`. Reading gives plain data with an `Inline`, `Ref`, `Id`, `Env` or
+`Secret` where each tag was. A key written twice in one mapping is an error, not the last one wins.
 
 A reference `a:b:c` is the file `<folder>/a/b/c.<suffix>`. A value with a `/` or a config suffix is
 a path instead: relative to the file it is written in, or (on the command line) to the working
@@ -32,10 +32,10 @@ __all__ = [
     "SUFFIXES",
     "TAGS",
     "Env",
+    "Id",
     "Inline",
     "Ref",
     "Secret",
-    "Shared",
     "is_id",
     "is_path",
     "locate",
@@ -53,16 +53,16 @@ class Ref:
 
 @dataclass(frozen=True)
 class Inline:
-    """`!component`: a component written here (a mapping with `component` and `config`)."""
+    """`!component`: a component written here (a mapping with `factory` and `config`)."""
 
     value: dict[str, object]
 
 
 @dataclass(frozen=True)
-class Shared:
-    """`!shared`: the one component in the run with this id."""
+class Id:
+    """`!id`: the scenario's component with this id."""
 
-    id: str
+    name: str
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class Secret:
     name: str
 
 
-TAGS = ("!ref", "!component", "!shared", "!env", "!secret")
+TAGS = ("!component", "!ref", "!id", "!env", "!secret")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -93,27 +93,35 @@ def _tag(tag: str, value: object, where: str) -> object:
     """The tag `tag` on `value`, checked."""
     if tag == "!component":
         if not isinstance(value, dict):
-            raise InvalidInput(f"{where}: !component takes a mapping with `component` and `config`; to name a file use !ref")
+            raise InvalidInput(f"{where}: !component takes a mapping with `factory` and `config`; to name a file use !ref")
         return Inline({str(key): item for key, item in value.items()})
-    if tag == "!shared" and isinstance(value, dict):
-        raise InvalidInput(f"{where}: !shared takes an id; to write a component with one use !component")
     if not isinstance(value, str):
         raise InvalidInput(f"{where}: {tag} takes a name, not {type(value).__name__}")
     if not value.strip():
         raise InvalidInput(f"{where}: {tag} needs a name")
     if tag == "!ref":
         return Ref(value.strip())
-    if tag == "!shared":
+    if tag == "!id":
         if not is_id(value.strip()):
-            raise InvalidInput(f"{where}: !shared {value!r} is not an id: use letters, digits, - and _")
-        return Shared(value.strip())
+            raise InvalidInput(f"{where}: !id {value!r} is not an id: use letters, digits, - and _")
+        return Id(value.strip())
     if not _NAME.fullmatch(value.strip()):
         raise InvalidInput(f"{where}: {tag} {value!r} is not an environment variable name")
     return Env(value.strip()) if tag == "!env" else Secret(value.strip())
 
 
 class _Loader(yaml.SafeLoader):
-    """yaml.safe_load, plus otter-dev's tags."""
+    """yaml.safe_load, plus otter-dev's tags, and no repeated keys."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
+        written = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode) and key.value != "<<"]
+        _no_repeats(written, f"line {node.start_mark.line + 1}")
+        return super().construct_mapping(node, deep=deep)
+
+
+def _no_repeats(keys: list[str], where: str) -> None:
+    if repeated := sorted({key for key in keys if keys.count(key) > 1}):
+        raise InvalidInput(f"{where}: {', '.join(map(repr, repeated))} is given twice in one mapping")
 
 
 def _constructor(tag: str) -> Callable[[yaml.SafeLoader, yaml.Node], object]:
@@ -129,15 +137,30 @@ def _constructor(tag: str) -> Callable[[yaml.SafeLoader, yaml.Node], object]:
     return construct
 
 
+def _unknown_tag(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+    if node.tag == "!shared":
+        raise InvalidInput(f"line {node.start_mark.line + 1}: !shared is now called !id")
+    raise InvalidInput(f"line {node.start_mark.line + 1}: unknown tag {node.tag}; the tags are {', '.join(TAGS)}")
+
+
 for _name in TAGS:
     _Loader.add_constructor(_name, _constructor(_name))
+_Loader.add_constructor(None, _unknown_tag)
+
+
+def _json(text: str) -> object:
+    def mapping(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        _no_repeats([key for key, _ in pairs], "in JSON")
+        return dict(pairs)
+
+    return json.loads(text, object_pairs_hook=mapping)
 
 
 def _yaml(text: str) -> object:
     return yaml.load(text, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
 
 
-_PARSERS: dict[str, Callable[[str], object]] = {".yaml": _yaml, ".yml": _yaml, ".json": json.loads, ".toml": tomllib.loads}
+_PARSERS: dict[str, Callable[[str], object]] = {".yaml": _yaml, ".yml": _yaml, ".json": _json, ".toml": tomllib.loads}
 SUFFIXES: tuple[str, ...] = tuple(_PARSERS)
 
 

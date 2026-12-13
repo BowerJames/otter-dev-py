@@ -1,7 +1,7 @@
-"""Keeping a shared instance the same object while arguments are checked.
+"""Keeping a component that is used by its id the same object while arguments are checked.
 
 Checking an argument against its type hint copies a plain list, dict, set or deque when the hint is
-for one: `list[str]` gives a new list. For an instance that is shared, a copy would be wrong without
+for one: `list[str]` gives a new list. For an instance used in several places, a copy would be wrong without
 looking wrong, so the original is passed where that is possible, and anything else is an error.
 Other objects pass through checking as they are.
 """

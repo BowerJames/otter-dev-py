@@ -1,2 +1,2 @@
-method: tick
+call: tick
 args: {times: 2}

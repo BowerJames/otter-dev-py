@@ -1,8 +1,8 @@
-"""The run file: `<root>/runs/<id>.jsonl`, one JSON object per line, each with a `kind`.
+"""The run file: `<root>/runs/<scenario>_<time>_<id>.jsonl`, one JSON object per line, each with a
+`kind`.
 
-    run         id, started_at, and how many actions it has
-    component   the component (import path), its id and its config, written out in full
-    action      one per action, in order: method and args, written out in full
+    run         the run's id, when it started, and the scenario's name
+    scenario    the scenario, written out in full: its components, and its actions in order
     start       an action starts
     log         something logged through Python's logging, in order with the lines around it
     item        a value the action's call yielded (0 or more)
@@ -10,10 +10,11 @@
     error       the project's code raised, or an input didn't fit: during build, action or close
     end         the run ended: ok, error or interrupted
 
-The component and action lines come before anything is built or called, and hold configs, never
-file names: `!ref` is written as the `!component` it named, `!env` as its value, `!secret` as
-`{"!secret": NAME}`. A component with an id is written out where it first appears, and as
-`{"!shared": ID}` after that. A file without an `end` line belongs to a run still going, or one that died.
+The scenario line comes before anything is built or called, and is a scenario as a file could hold
+it, with nothing left in other files: `!ref` is written as the `!component` it named, an action from
+a file as its call and arguments, `!env` as its value, `!secret` as `{"!secret": NAME}`. The names in
+the `run` line are labels for people; nothing is looked up by them. A file without an `end` line
+belongs to a run still going, or one that died.
 """
 
 from datetime import datetime
@@ -25,13 +26,13 @@ __all__ = [
     "ActionRecord",
     "ActionResult",
     "ActionStarted",
-    "ComponentRecord",
     "Failure",
     "Item",
     "Logged",
     "RunEnded",
     "RunLine",
     "RunStarted",
+    "ScenarioRecord",
     "Status",
 ]
 
@@ -43,26 +44,29 @@ class _Line(BaseModel):
 
 
 class RunStarted(_Line):
+    model_config = ConfigDict(extra="ignore", frozen=True)  # files from before runs were scenarios have more
+
     kind: Literal["run"] = "run"
-    id: str = Field(description="The run's id, a UUID; the file is <id>.jsonl.")
+    id: str = Field(description="The run's id, a UUID; the file's name ends in its first 8 characters.")
     started_at: datetime = Field(description="When the run started (UTC).")
-    actions: int | None = Field(
-        default=None, ge=0, description="How many action lines follow; null in files from before this was kept."
-    )
+    scenario: str | None = Field(default=None, description="The scenario's name.")
+    set: dict[str, str] = Field(default={}, description="The components given with --set, and their files.")
 
 
-class ComponentRecord(_Line):
-    kind: Literal["component"] = "component"
-    component: str = Field(description="The factory, as an import path: module:attribute.")
-    config: dict[str, JsonValue] = Field(description="Its arguments, written out in full.")
-    id: str | None = Field(default=None, description="Its id, if it has one.")
+class ActionRecord(BaseModel):
+    """An action of the scenario, as an entry in a scenario file."""
 
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
-class ActionRecord(_Line):
-    kind: Literal["action"] = "action"
-    action: int = Field(ge=1, description="1 for the first action.")
-    method: str = Field(description="The method called on the built instance; may be a dotted path.")
+    target: str = Field(description="The id of the component to act on.")
+    call: str = Field(description="The method to call; may be a dotted path.")
     args: dict[str, JsonValue] | list[JsonValue] = Field(description="Its arguments: by name, or in order.")
+
+
+class ScenarioRecord(_Line):
+    kind: Literal["scenario"] = "scenario"
+    components: dict[str, JsonValue] = Field(description="Each component by id, as a `!component`, in full.")
+    actions: list[ActionRecord] = Field(description="The actions, in order.")
 
 
 class ActionStarted(_Line):
@@ -73,7 +77,7 @@ class ActionStarted(_Line):
 
 class Logged(_Line):
     kind: Literal["log"] = "log"
-    action: int | None = Field(ge=1, description="The action going on; null while building or closing the component.")
+    action: int | None = Field(ge=1, description="The action going on; null while building or closing the components.")
     at: datetime
     level: str = Field(description="The level's name, e.g. WARNING.")
     logger: str = Field(description="The logger's name.")
@@ -101,10 +105,8 @@ class ActionResult(_Line):
 class Failure(_Line):
     kind: Literal["error"] = "error"
     during: Literal["build", "action", "close"]
-    action: int | None = Field(ge=1, description="The action; null while building or closing for the whole run.")
-    id: str | None = Field(
-        default=None, description="Which component with an id was being built or closed; null for the run's own."
-    )
+    action: int | None = Field(ge=1, description="The action; null while building or closing the scenario's components.")
+    id: str | None = Field(default=None, description="The component being built or closed; null in an action.")
     type: str = Field(description="The exception's type, qualified: module.Name.")
     message: str
     traceback: str | None = Field(default=None, description="Where the project's code raised it.")
@@ -119,6 +121,6 @@ class RunEnded(_Line):
 
 
 RunLine = Annotated[
-    RunStarted | ComponentRecord | ActionRecord | ActionStarted | Logged | Item | ActionResult | Failure | RunEnded,
+    RunStarted | ScenarioRecord | ActionStarted | Logged | Item | ActionResult | Failure | RunEnded,
     Field(discriminator="kind"),
 ]

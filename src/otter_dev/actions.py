@@ -1,15 +1,19 @@
-"""Actions: one call of a method on a built instance.
+"""Actions: one call of a method on one of a scenario's components.
 
-    # <root>/actions/tools/find.yaml
-    method: tools.call            # a public method; a dotted path reaches into attributes
-    args:                         # by name (a mapping) or in order (a list)
-      name: search_files
-      arguments: {pattern: TODO}
+    actions:                             # in a scenario file
+      - target: executor                 # the component's id
+        call: tools.call                 # a public method; a dotted path reaches into attributes
+        args:                            # by name (a mapping) or in order (a list)
+          name: search_files
+          arguments: {pattern: TODO}
+      - target: executor
+        action: tools:search             # or the call and args in <root>/actions/tools/search.yaml
 
-Each part of `method` must be public: a name with a leading underscore is refused, unless it is a
+An action file never says what to act on, so it can be used on any component with the method.
+
+Each part of `call` must be public: a name with a leading underscore is refused, unless it is a
 dunder such as `__call__` (which calls the instance itself) or `__len__`. Tags work in `args` as in
-a component's config; a component there is built just before the action and closed after it, unless it
-has an id.
+a component's config; a component created there is built just before the action and closed after it.
 
 Loading and checking the components in `args` happens with everything else, before the run.
 Matching `args` to the method needs the built instance, so `prepare` does that after building and
@@ -21,10 +25,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import JsonValue
-
 from otter_dev.components import (
-    Components,
     build_within,
     check_nested,
     check_value,
@@ -36,54 +37,81 @@ from otter_dev.components import (
     validate_star_built,
 )
 from otter_dev.errors import InvalidInput, ProjectRaised
-from otter_dev.files import locate, read_file
+from otter_dev.files import is_id, locate, read_file
+from otter_dev.records import ActionRecord
 from otter_dev.settings import display_path
 from otter_dev.signatures import Signature, signature_of
 
-__all__ = ["Action", "Call", "check", "invoke", "is_action", "load_action", "parse_action", "prepare", "public_methods", "to_record"]
+__all__ = ["Action", "Call", "check", "invoke", "is_action", "parse_action", "prepare", "public_methods", "to_record"]
 
-_KEYS = {"method", "args"}
+_KEYS = {"call", "args"}
 _PART = re.compile(r"^[A-Za-z_]\w*$")
 
 
 @dataclass(frozen=True)
 class Action:
-    """An action as loaded: the method's path and its arguments (with tags followed)."""
+    """An action as loaded: what to act on, the method's path and its arguments (with tags followed)."""
 
-    method: str
+    target: str
+    call: str
     args: dict[str, object] | list[object]
     origin: str
-    name: str | None
-    """What named its file (a reference or path, as given); None if written in a scenario."""
+    file: str | None
+    """What named the file its call is in (a reference or path, as given), if it is in one."""
 
 
 def is_action(data: dict[str, object]) -> bool:
-    """Whether `data`, as read from a file, is written as an action. Its tags aren't followed, so it
-    may still not load."""
-    method = data.get("method")
+    """Whether `data`, as read from a file, is written as an action file. Its tags aren't followed,
+    so it may still not load."""
+    call = data.get("call")
     return (
         set(data) <= _KEYS
-        and isinstance(method, str)
-        and all(_PART.fullmatch(part) for part in method.split("."))
+        and isinstance(call, str)
+        and all(_PART.fullmatch(part) for part in call.split("."))
         and isinstance(data.get("args"), dict | list | None)
     )
 
 
-def load_action(target: str, *, actions: Path, components: Components, relative_to: Path) -> Action:
-    """The action `target` names: a reference below `actions` or a path (from `relative_to`)."""
-    path = locate(target, folder=actions, relative_to=relative_to, what="action")
-    return parse_action(read_file(path), name=target, origin=str(display_path(path)), here=path.parent, components=components)
+def parse_action(entry: object, *, origin: str, here: Path, actions: Path, components: Path) -> Action:
+    """The action in a scenario's `entry`, with its file, if it names one, read and its tags
+    followed. Paths are relative to `here`; `origin` says where the entry is, for error messages."""
+    if not isinstance(entry, dict):
+        raise InvalidInput(f"{origin}: write {{target: ID, action: FILE}} for an action in a file, or {{target: ID, call: ..., args: ...}}")
+    data = {str(key): value for key, value in entry.items()}
+    target = data.pop("target", None)
+    if not is_id(target):
+        raise InvalidInput(f"{origin}: `target` must be the id of the component to act on")
+    assert isinstance(target, str)
+    if "action" not in data:
+        call, args = _call(data, origin=origin, here=here, components=components, whole="`target`, `call` and `args`")
+        return Action(target=target, call=call, args=args, origin=origin, file=None)
+    file = data.pop("action")
+    if data:
+        raise InvalidInput(f"{origin}: `action` names a file that has the call, so {', '.join(sorted(data))} can't be given too")
+    if not isinstance(file, str):
+        raise InvalidInput(f"{origin}: `action` must name an action file")
+    try:
+        path = locate(file, folder=actions, relative_to=here, what="action")
+        data = read_file(path)
+    except InvalidInput as exc:
+        raise InvalidInput(f"{origin}: {exc}") from exc
+    origin = f"{origin}, {display_path(path)}"
+    call, args = _call(data, origin=origin, here=path.parent, components=components, whole="`call` and `args`")
+    return Action(target=target, call=call, args=args, origin=origin, file=file)
 
 
-def parse_action(data: dict[str, object], *, name: str | None, origin: str, here: Path, components: Components) -> Action:
-    """The action written as `data`, with its tags followed. Paths in `!ref` are relative to
-    `here`; `origin` says where it is written, for error messages."""
+def _call(
+    data: dict[str, object], *, origin: str, here: Path, components: Path, whole: str
+) -> tuple[str, dict[str, object] | list[object]]:
+    """The `call` and `args` in `data`, checked. `whole` is what the mapping they are in may have."""
+    if "method" in data and "call" not in data:
+        raise InvalidInput(f"{origin}: `method` is now called `call`")
     if unknown := sorted(set(data) - _KEYS):
-        raise InvalidInput(f"{origin}: unknown keys {', '.join(unknown)}; an action has `method` and `args`")
-    method = data.get("method")
-    if not isinstance(method, str) or not all(_PART.fullmatch(part) for part in method.split(".")):
-        raise InvalidInput(f"{origin}: `method` must name a method, e.g. __call__ or tools.call")
-    for part in method.split("."):
+        raise InvalidInput(f"{origin}: unknown keys {', '.join(unknown)}; this has {whole}")
+    call = data.get("call")
+    if not isinstance(call, str) or not all(_PART.fullmatch(part) for part in call.split(".")):
+        raise InvalidInput(f"{origin}: `call` must name a method, e.g. __call__ or tools.call")
+    for part in call.split("."):
         if _private(part):
             raise InvalidInput(f"{origin}: {part!r} is private; actions call public methods only")
     args = data.get("args")
@@ -93,7 +121,7 @@ def parse_action(data: dict[str, object], *, name: str | None, origin: str, here
         raise InvalidInput(f"{origin}: `args` must be a mapping (by name) or a list (in order)")
     resolved = resolve(args, origin=origin, here=here, components=components, where="args")
     assert isinstance(resolved, dict | list)
-    return Action(method=method, args=resolved, origin=origin, name=name)
+    return call, resolved
 
 
 def check(action: Action) -> None:
@@ -101,9 +129,10 @@ def check(action: Action) -> None:
     check_nested(action.args)
 
 
-def to_record(action: Action, written: set[str]) -> dict[str, JsonValue]:
-    """The action written out in full; `written` is as for a component's record."""
-    return {"method": action.method, "args": plain(action.args, written)}
+def to_record(action: Action) -> ActionRecord:
+    args = plain(action.args)
+    assert isinstance(args, dict | list)
+    return ActionRecord(target=action.target, call=action.call, args=args)
 
 
 def _private(name: str) -> bool:
@@ -134,7 +163,7 @@ def public_methods(instance: object) -> list[str]:
 def prepare(instance: object, action: Action) -> Call:
     """Find the method on `instance` and match the arguments to it. Nothing is called (looking up
     an attribute can run a property's code; an exception from it is the project's)."""
-    parts = action.method.split(".")
+    parts = action.call.split(".")
     holder: object = instance
     path = type(instance).__name__
     for part in parts[:-1]:
@@ -180,17 +209,15 @@ def _listing(holder: object) -> str:
     return f"methods {', '.join(methods)}" if methods else "no public methods"
 
 
-async def invoke(call: Call, shared: Mapping[int, object]) -> tuple[object, list[object]]:
-    """Build the components in the arguments, check them, and call the method. `shared` holds the
-    instances of components with an id. Returns what the method returned (not yet observed) and the
+async def invoke(call: Call, by_id: Mapping[str, object]) -> tuple[object, list[object]]:
+    """Build the components in the arguments, check them, and call the method. `by_id` holds the
+    scenario's components. Returns what the method returned (not yet observed) and the
     instances built for it, which the caller closes after observing. If anything fails, those
     instances are closed here."""
     star = call.star
-    built, instances = await build_within([call.deferred, star if call.star_deferred else []], shared)
+    built, instances = await build_within([call.deferred, star if call.star_deferred else []], by_id)
     try:
-        arguments = dict(call.data)
-        if call.deferred:
-            arguments.update(validate_built(call.signature, call.deferred, built, where=call.action.origin))
+        arguments = call.data | validate_built(call.signature, call.deferred, built, where=call.action.origin)
         if call.star_deferred:
             star = validate_star_built(call.signature, star, built, where=call.action.origin)
         try:

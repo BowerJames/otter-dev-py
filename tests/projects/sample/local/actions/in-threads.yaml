@@ -1,2 +1,2 @@
-method: in_threads
+call: in_threads
 args: {threads: 4, each: 50}

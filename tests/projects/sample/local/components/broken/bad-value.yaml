@@ -1,2 +1,2 @@
-component: sample_things:Counter
+factory: sample_things:Counter
 config: {start: lots}

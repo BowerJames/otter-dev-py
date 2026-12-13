@@ -1,2 +1,2 @@
-method: absorb
-args: {other: !component {component: sample_things:Counter, config: {start: 7, name: absorbed}}}
+call: absorb
+args: {other: !component {factory: sample_things:Counter, config: {start: 7, name: absorbed}}}

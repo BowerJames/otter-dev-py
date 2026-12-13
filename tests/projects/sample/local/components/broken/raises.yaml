@@ -1,2 +1,2 @@
-component: sample_things:broken
+factory: sample_things:broken
 config: {reason: no luck}

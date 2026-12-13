@@ -1,2 +1,2 @@
-method: execute_elsewhere
+call: execute_elsewhere
 args: {name: add, arguments: {a: 2, b: 3}}

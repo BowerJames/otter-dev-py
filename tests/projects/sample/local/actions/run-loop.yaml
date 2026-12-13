@@ -1,2 +1,2 @@
-method: run
-args: {abort: !shared abort}
+call: run
+args: {abort: !id abort}

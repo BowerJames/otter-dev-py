@@ -1,2 +1,2 @@
-method: __call__
+call: __call__
 args: [world]

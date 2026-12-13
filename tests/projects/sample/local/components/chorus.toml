@@ -1,4 +1,4 @@
-component = "sample_things:chorus"
+factory = "sample_things:chorus"
 
 [[config.speakers]]
 "!ref" = "greeter"

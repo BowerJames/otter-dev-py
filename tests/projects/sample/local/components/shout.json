@@ -1,1 +1,1 @@
-{"component": "sample_things:greeter", "config": {"name": {"!env": "SAMPLE_NAME"}}}
+{"factory": "sample_things:greeter", "config": {"name": {"!env": "SAMPLE_NAME"}}}

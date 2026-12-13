@@ -1,3 +1,2 @@
-id: clock
-component: sample_things:Part
+factory: sample_things:Part
 config: {name: clock}

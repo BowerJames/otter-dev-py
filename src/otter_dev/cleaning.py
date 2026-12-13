@@ -1,4 +1,4 @@
-"""Clearing the root: every component, action, scenario, run and scratch file, once development has
+"""Clearing the root: every scenario, component, action, run and scratch file, once development has
 settled.
 
 Removing is permanent (the root is usually kept out of git), and a root can be pointed at a folder

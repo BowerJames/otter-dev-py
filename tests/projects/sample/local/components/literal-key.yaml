@@ -1,2 +1,2 @@
-component: sample_things:Client
+factory: sample_things:Client
 config: {base_url: "https://example.test", api_key: sk-literal-key}

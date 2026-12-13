@@ -1,7 +1,7 @@
 [project]
 name = "otter-dev"
 version = "0.1.0"
-description = "Build components from config files, act on them, and record what happens."
+description = "Run scenarios: build components from config files, act on them, and record what happens."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

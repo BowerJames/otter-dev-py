@@ -1,7 +1,13 @@
 """Run files: writing one, and finding, reading and removing them in `<root>/runs/`.
 
-Only files that are verifiably runs are ever touched: `<uuid>.jsonl` whose first line is a valid
-`run` line with that same id. Symlinks are never followed; anything else in runs/ is left alone.
+    greet-twice_20261213180512123_3f2a9c1e.jsonl
+
+A run file's name is for people: the scenario's name, when the run started (UTC, to the millisecond,
+so that names sort by time) and the start of the run's id. The whole id is in the file.
+
+Only files that are verifiably runs are ever touched: named like this, or `<uuid>.jsonl` as they
+were before runs were scenarios, with a valid `run` line first whose id is the one in the name.
+Symlinks are never followed; anything else in runs/ is left alone.
 """
 
 import json
@@ -10,50 +16,71 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from otter_dev.errors import InvalidInput
-from otter_dev.records import ActionRecord, ComponentRecord, RunEnded, RunStarted
+from otter_dev.records import RunEnded, RunStarted, ScenarioRecord
 from otter_dev.settings import display_path
 
 __all__ = [
     "STILL_RUNNING_FOR",
     "RunFile",
     "StoredRun",
+    "file_name",
     "find_run",
     "find_runs",
     "parse_age",
-    "read_start",
+    "read_scenario",
     "remove_runs",
     "select_runs",
 ]
 
-_RUN_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$")
+_RUN_FILE = re.compile(
+    r"(?:.+_\d{17}_(?P<short>[0-9a-f]{8})|(?P<whole>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))\.jsonl"
+)
+_LONGEST_NAME = 100
 STILL_RUNNING_FOR = timedelta(hours=1)
 """A run without an `end` line younger than this may belong to a live process: never removed."""
 
 _AGE_UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
 
 
-class RunFile:
-    """One run's lines. Each line goes to the file (when recording; flushed, so a crash keeps
-    everything so far) and to `echo`. Lines may come from any thread, since a project can log from
-    any."""
+def file_name(started: RunStarted) -> str:
+    """The name of a run's file. References have `:`, which some systems don't allow in a name."""
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", (started.scenario or "run").replace(":", ".")).lstrip(".")[:_LONGEST_NAME]
+    at = started.started_at.astimezone(UTC)
+    return f"{name or 'run'}_{at:%Y%m%d%H%M%S}{at.microsecond // 1000:03d}_{started.id[:8]}.jsonl"
 
-    def __init__(self, folder: Path | None, echo: Callable[[BaseModel], None]) -> None:
-        self.id = str(uuid.uuid4())
+
+class RunFile:
+    """One run's lines, starting with the `run` line, which it writes. Each line goes to the file
+    (when recording; flushed, so a crash keeps everything so far) and to `echo`. Lines may come from
+    any thread, since a project can log from any."""
+
+    def __init__(
+        self, folder: Path | None, echo: Callable[[BaseModel], None], *, scenario: str, replaced: dict[str, str]
+    ) -> None:
         self.path: Path | None = None
         self._file: IO[str] | None = None
-        if folder is not None:
-            folder.mkdir(parents=True, exist_ok=True)
-            self.path = folder / f"{self.id}.jsonl"
-            self._file = self.path.open("x", encoding="utf-8")
         self._echo = echo
         self._lock = threading.RLock()
+        while True:
+            started = RunStarted(id=str(uuid.uuid4()), started_at=datetime.now(UTC), scenario=scenario, set=replaced)
+            if folder is None:
+                break
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / file_name(started)
+            try:
+                self._file = path.open("x", encoding="utf-8")
+            except FileExistsError:  # the same name, millisecond and start of an id: try another id
+                continue
+            self.path = path
+            break
+        self.write(started)
 
     def write(self, line: BaseModel) -> None:
         with self._lock:
@@ -72,10 +99,15 @@ class RunFile:
 class StoredRun:
     path: Path
     started: RunStarted
+    scenario: ScenarioRecord | None
+    """None if the run died before it was written, or is from before runs were scenarios."""
     ended: RunEnded | None
-    component: str | None
-    actions: int
     lines: int
+
+    @property
+    def factories(self) -> list[str]:
+        """The import path of every component in the scenario."""
+        return list(_factories(self.scenario.model_dump())) if self.scenario is not None else []
 
     @property
     def status(self) -> str:
@@ -85,13 +117,22 @@ class StoredRun:
         return self.ended is None and now - self.started.started_at < STILL_RUNNING_FOR
 
 
-def find_runs(runs: Path, *, status: Collection[str] | None = None, component: str | None = None) -> list[StoredRun]:
+def find_runs(
+    runs: Path,
+    *,
+    status: Collection[str] | None = None,
+    scenario: str | None = None,
+    component: str | None = None,
+) -> list[StoredRun]:
     """Every verifiable run in `runs`, newest first; optionally only those with one of `status`,
-    or whose component's import path contains `component`."""
+    whose scenario's name contains `scenario`, or with a component whose import path contains
+    `component`."""
     found = [
         run
         for run in _scan(runs)
-        if (not status or run.status in status) and (component is None or component in (run.component or ""))
+        if (not status or run.status in status)
+        and (scenario is None or scenario in (run.started.scenario or ""))
+        and (component is None or any(component in factory for factory in run.factories))
     ]
     return sorted(found, key=lambda run: (run.started.started_at, run.started.id), reverse=True)
 
@@ -108,22 +149,13 @@ def find_run(runs: Path, run_id: str) -> StoredRun:
     return found[0]
 
 
-def read_start(run: StoredRun) -> tuple[ComponentRecord, list[ActionRecord]]:
-    """The starting conditions of `run`: its component and all its actions. Refuses a run that died
-    before they were all written, rather than return some of them."""
-    _, *lines = _lines(run.path)
-    component = _parse(ComponentRecord, lines[0]) if lines else None
-    actions: list[ActionRecord] = []
-    for line in lines[1:]:
-        action = _parse(ActionRecord, line)
-        if action is None:
-            break
-        actions.append(action)
-    # A file from before the count was kept is known to be whole only if the run ended.
-    whole = len(actions) == run.started.actions if run.started.actions is not None else run.ended is not None
-    if component is None or not whole:
-        raise InvalidInput(f"{display_path(run.path)}: the run's starting conditions are incomplete, so it can't be rerun")
-    return component, actions
+def read_scenario(run: StoredRun) -> ScenarioRecord:
+    """The scenario that `run` ran."""
+    if run.scenario is not None:
+        return run.scenario
+    if run.started.scenario is None:
+        raise InvalidInput(f"{display_path(run.path)}: this run is from before runs were scenarios, so it can't be rerun")
+    raise InvalidInput(f"{display_path(run.path)}: the run died before its scenario was recorded, so it can't be rerun")
 
 
 def select_runs(runs: list[StoredRun], *, now: datetime, older_than: timedelta | None, keep: int | None) -> list[StoredRun]:
@@ -158,29 +190,43 @@ def _lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").removesuffix("\n").split("\n")
 
 
+def _factories(value: JsonValue) -> Iterator[str]:
+    """The factory of every `!component` in a recorded scenario."""
+    if isinstance(value, dict):
+        inner = value.get("!component")
+        if len(value) == 1 and isinstance(inner, dict):
+            yield str(inner.get("factory"))
+            value = inner
+        for item in value.values():
+            yield from _factories(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _factories(item)
+
+
 def _scan(runs: Path, *, prefix: str = "") -> Iterator[StoredRun]:
     """Every verifiable run in `runs` whose id starts with `prefix`."""
     if runs.is_symlink() or not runs.is_dir():
         return
     for path in runs.iterdir():
-        if not path.stem.startswith(prefix) or not _RUN_FILE.match(path.name):
+        named = _RUN_FILE.fullmatch(path.name)
+        if named is None or path.is_symlink() or not path.is_file():
             continue
-        if path.is_symlink() or not path.is_file():
+        id = named["short"] or named["whole"]
+        if not id.startswith(prefix[: len(id)]):
             continue
         lines = _lines(path)
         try:
             started = RunStarted.model_validate_json(lines[0])
         except ValidationError:
             continue
-        if f"{started.id}.jsonl" != path.name:
+        if not started.id.startswith(id) or not started.id.startswith(prefix):
             continue
-        component = _parse(ComponentRecord, lines[1]) if len(lines) > 1 else None
         yield StoredRun(
             path=path,
             started=started,
+            scenario=_parse(ScenarioRecord, lines[1]) if len(lines) > 1 else None,
             ended=_parse(RunEnded, lines[-1]) if len(lines) > 1 else None,
-            component=component.component if component is not None else None,
-            actions=sum(1 for line in lines if _parse(ActionRecord, line) is not None),
             lines=len(lines),
         )
 

@@ -2,14 +2,15 @@
 
 import io
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from support import Otter, run_files
+from support import Otter, run_files, scenario
 
-BROKEN = "broken/with-component.yaml"  # the sample scenario that isn't written as one
+BROKEN = "broken/without-components.yaml"  # the sample scenario that isn't written as one
 
 
 def files(project: Path) -> set[str]:
@@ -23,8 +24,8 @@ class Terminal(io.StringIO):
 
 
 def test_clean_removes_everything_and_keeps_the_folders(project: Path, otter: Otter) -> None:
-    (project / "local" / "scenarios" / BROKEN).unlink()
-    assert otter("run", "counter", "-a", "fail").code == 1
+    shutil.rmtree((project / "local" / "scenarios" / BROKEN).parent)
+    assert otter("run", scenario(project, "counter", "fail")).code == 1
     before = files(project)
     result = otter("clean", "-y")
     assert result.code == 0, result.err
@@ -62,16 +63,20 @@ def test_clean_needs_confirmation(project: Path, otter: Otter, monkeypatch: pyte
     ("path", "text"),
     [
         ("components/README.md", "# Buttons\n"),
-        ("components/ui/button.json", '{"component": "Button", "config": {}}'),  # not an import path
+        ("components/ui/button.json", '{"factory": "Button", "config": {}}'),  # not an import path
         ("components/ui/package.json", '{"name": "ui", "version": "1.0.0"}'),
-        ("components/extra.yaml", "component: a:b\nowner: someone\n"),
-        ("components/misplaced.yaml", "method: add\n"),
-        ("components/half-written.yaml", "component: a:b\nconfig: {a: [1\n"),
+        ("components/extra.yaml", "factory: a:b\nowner: someone\n"),
+        ("components/misplaced.yaml", "call: add\n"),
+        ("components/half-written.yaml", "factory: a:b\nconfig: {a: [1\n"),
         ("components/empty.yaml", ""),
         ("actions/deploy/action.yml", "name: deploy\nruns: {using: composite}\n"),
+        ("components/old.yaml", "component: a:b\n"),  # from before runs were scenarios
         ("scenarios/list.yaml", "- total\n"),
+        ("scenarios/openapi.yaml", "components: {}\n"),
+        ("scenarios/compose.yaml", "components: {web: {image: nginx}}\n"),
         ("runs/notes.txt", "keep me\n"),
         ("runs/0b3c1a52-5f0e-4d43-9d7e-0f8f0c5c1c11.jsonl", '{"kind": "other"}\n'),
+        ("runs/greet_20261213180512123_0b3c1a52.jsonl", '{"kind": "other"}\n'),
     ],
 )
 def test_files_that_are_not_otter_devs_are_kept(project: Path, otter: Otter, path: str, text: str) -> None:
@@ -88,7 +93,7 @@ def test_configs_that_would_not_load_are_still_removed(project: Path, otter: Ott
     """Tags aren't followed and nothing is imported: an unset variable or a module that has gone
     doesn't keep a file."""
     component = project / "local" / "components" / "gone.yaml"
-    component.write_text("component: gone.module:Thing\nconfig: {a: !secret NOT_SET, b: !ref nowhere}\n")
+    component.write_text("factory: gone.module:Thing\nconfig: {a: !secret NOT_SET, b: !ref nowhere}\n")
     assert otter("clean", "-y").code == 0
     assert not component.exists()
 
@@ -96,7 +101,7 @@ def test_configs_that_would_not_load_are_still_removed(project: Path, otter: Ott
 def test_symlinks_are_neither_followed_nor_removed(project: Path, otter: Otter, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "c.yaml").write_text("component: a:b\n")
+    (outside / "c.yaml").write_text("factory: a:b\n")
     components = project / "local" / "components"
     (components / "file.yaml").symlink_to(outside / "c.yaml")
     (components / "folder").symlink_to(outside)
@@ -115,7 +120,7 @@ def test_a_whole_folder_that_is_a_symlink_is_left_alone(project: Path, otter: Ot
 
 
 def test_a_run_that_may_still_be_going_is_kept(project: Path, otter: Otter) -> None:
-    assert otter("run", "counter").code == 0
+    assert otter("run", scenario(project, "counter")).code == 0
     (path,) = run_files(project)
     started = json.loads(path.read_text().splitlines()[0]) | {"started_at": datetime.now(UTC).isoformat()}
     path.write_text(json.dumps(started) + "\n")

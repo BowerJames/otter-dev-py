@@ -1,4 +1,4 @@
-component: sample_things:Client
+factory: sample_things:Client
 config:
   base_url: !env SAMPLE_BASE_URL
   api_key: !secret SAMPLE_API_KEY

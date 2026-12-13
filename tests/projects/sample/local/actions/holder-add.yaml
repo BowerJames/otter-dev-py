@@ -1,2 +1,2 @@
-method: counter.add
+call: counter.add
 args: {n: 1}

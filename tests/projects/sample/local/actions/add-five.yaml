@@ -1,2 +1,2 @@
-method: add
+call: add
 args: {n: 5}

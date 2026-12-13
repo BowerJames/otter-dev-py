@@ -1,4 +1,4 @@
-component: sample_things:Pair
+factory: sample_things:Pair
 config:
   left: !ref greeter
   right: !ref counter

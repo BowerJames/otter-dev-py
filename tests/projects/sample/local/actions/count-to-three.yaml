@@ -1,2 +1,2 @@
-method: count_to
+call: count_to
 args: [3]

@@ -1,10 +1,10 @@
 """The `otter-dev` command.
 
-    otter-dev run COMPONENT [-s SCENARIO] [-a ACTION ...] [--log-level LEVEL] [--json] [--traceback]
+    otter-dev run SCENARIO [--set ID=FILE ...] [--log-level LEVEL] [--json] [--traceback]
     otter-dev rerun ID [--log-level LEVEL] [--json] [--traceback]
     otter-dev root
     otter-dev clean [--dry-run] [-y]
-    otter-dev runs list [--component TEXT] [--status STATUS] [--last N]
+    otter-dev runs list [--scenario TEXT] [--component TEXT] [--status STATUS] [--last N]
     otter-dev runs clean (--older-than AGE | --keep N | --status STATUS | --all) [--dry-run] [-y]
 
 Exit codes: 0 completed; 1 the project's code raised; 2 invalid input (a file, a reference, a
@@ -30,6 +30,7 @@ from otter_dev.errors import InvalidInput, ProjectRaised
 from otter_dev.logs import LogLevel
 from otter_dev.records import Failure
 from otter_dev.runs import StoredRun, find_runs, parse_age, remove_runs, select_runs
+from otter_dev.scenarios import Scenario
 from otter_dev.settings import Root, display_path, project_root, recording, resolve_root
 
 __all__ = ["app", "main"]
@@ -38,7 +39,7 @@ OK, RAISED, INVALID, CRASHED, INTERRUPTED = 0, 1, 2, 3, 130
 
 app = cyclopts.App(
     name="otter-dev",
-    help="Build components from config files, act on them, and record what happens.",
+    help="Run scenarios: build components, act on them, and record what happens.",
     default_parameter=cyclopts.Parameter(negative=()),
     suppress_keyboard_interrupt=False,
 )
@@ -54,26 +55,23 @@ def _root() -> Root:
 
 @app.command
 def run(
-    component: str,
+    scenario: str,
     /,
     *,
-    scenario: Annotated[str | None, cyclopts.Parameter(name=["--scenario", "-s"])] = None,
-    action: Annotated[list[str] | None, cyclopts.Parameter(name=["--action", "-a"])] = None,
+    replace: Annotated[list[str] | None, cyclopts.Parameter(name="--set")] = None,
     log_level: LogLevel | None = None,
     as_json: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
     show_traceback: Annotated[bool, cyclopts.Parameter(name="--traceback")] = False,
 ) -> int:
-    """Build COMPONENT once, apply the actions to it in order, and record the run.
+    """Run SCENARIO: build its components, take its actions in order, and record what happens.
 
     Parameters
     ----------
-    component
-        A reference (a:b:c, a file in the root's components/ folder) or a path to a component file.
     scenario
-        A sequence of actions in one file: a reference (in the root's scenarios/ folder) or a path.
-        Its actions come before any given with -a.
-    action
-        An action: a reference (in the root's actions/ folder) or a path. Repeat for a sequence.
+        A reference (a:b:c, a file in the root's scenarios/ folder) or a path to a scenario file.
+    replace
+        ID=FILE: build the component ID from this component file instead, for this run. FILE is a
+        reference (in the root's components/ folder) or a path. Repeat for more components.
     log_level
         Record logs from this level up, by setting the root logger's level: by default only
         warnings and errors are logged, unless your code configures logging. Logs are recorded (and
@@ -86,8 +84,21 @@ def run(
     cwd = Path.cwd()
     root = _root()
     importing.set_up(project_root(cwd), root)
-    checked = runner.plan(component, action or [], scenario=scenario, root=root, cwd=cwd)
-    return _run(checked, component, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
+    checked = runner.plan(scenario, replace=_replacements(replace or []), root=root, cwd=cwd)
+    return _run(checked, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
+
+
+def _replacements(given: list[str]) -> dict[str, str]:
+    """`--set ID=FILE`, each as given on the command line, by id."""
+    replacements: dict[str, str] = {}
+    for each in given:
+        id, equals, file = each.partition("=")
+        if not equals or not id or not file:
+            raise InvalidInput(f"--set {each}: write it as ID=FILE, e.g. agent=agents:scripted")
+        if id in replacements:
+            raise InvalidInput(f"--set {id}: given twice")
+        replacements[id] = file
+    return replacements
 
 
 @app.command
@@ -101,14 +112,13 @@ def rerun(
 ) -> int:
     """Run a recorded run again, with the code as it is now, as a new run.
 
-    The component and the actions come from the run file, so the files they were written in may
-    have changed or gone. Each !secret is read from the environment again; each !env is the value
+    The scenario comes from the run file, so the files it was written in may have changed or gone. Each !secret is read from the environment again; each !env is the value
     recorded.
 
     Parameters
     ----------
     run_id
-        The run's id (its file's name, without .jsonl), or enough of its start to tell it apart.
+        The run's id, or enough of its start to tell it apart: the last part of its file's name.
     log_level
         Record logs from this level up, by setting the root logger's level: by default only
         warnings and errors are logged, unless your code configures logging. Logs are recorded (and
@@ -122,12 +132,11 @@ def rerun(
     root = _root()
     importing.set_up(project_root(cwd), root)
     checked = runner.plan_rerun(run_id, root=root)
-    return _run(checked, checked.component.target, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
+    return _run(checked, root=root, cwd=cwd, log_level=log_level, as_json=as_json, show_traceback=show_traceback)
 
 
 def _run(
-    checked: runner.Plan,
-    component: str,
+    scenario: Scenario,
     *,
     root: Root,
     cwd: Path,
@@ -135,7 +144,7 @@ def _run(
     as_json: bool,
     show_traceback: bool,
 ) -> int:
-    """Carry out a checked run, printing as it goes. `component` is what to call it in errors."""
+    """Run a checked scenario, printing as it goes."""
     runs = root.runs if recording(cwd, os.environ) else None
 
     def echo(line: BaseModel) -> None:
@@ -147,7 +156,7 @@ def _run(
             print(json.dumps(value, ensure_ascii=False) if text is None else text, flush=True)
 
     def on_action(number: int, given: Action) -> None:
-        _note(f"[action {number}: {f'{given.name} · ' if given.name else ''}{given.method}]")
+        _note(f"[action {number}: {given.target}.{given.call}{f' ({given.file})' if given.file else ''}]")
 
     started: list[Path] = []
 
@@ -159,7 +168,7 @@ def _run(
     try:
         outcome = asyncio.run(
             runner.run(
-                checked,
+                scenario,
                 runs=runs,
                 echo=echo,
                 on_value=on_value,
@@ -174,7 +183,7 @@ def _run(
             _note(f"[run {status}: {display_path(started[0])}]")
     if outcome.failure is None:
         return OK
-    _report(outcome.failure, component, show_traceback)
+    _report(outcome.failure, show_traceback)
     return RAISED
 
 
@@ -187,11 +196,11 @@ def _ended_status(path: Path) -> str:
     return str(last.get("status", "error")) if last.get("kind") == "end" else "error"
 
 
-def _report(failure: Failure, component: str, show_traceback: bool) -> None:
+def _report(failure: Failure, show_traceback: bool) -> None:
     if failure.during == "build":
-        where = f"building {failure.id or component}"
+        where = f"building {failure.id}"
     elif failure.during == "close":
-        where = f"closing what action {failure.action} built" if failure.action else f"closing {failure.id or component}"
+        where = f"closing what action {failure.action} built" if failure.action else f"closing {failure.id}"
     else:
         where = f"in action {failure.action}"
     _note(f"error {where}: {failure.type}: {failure.message}")
@@ -214,7 +223,7 @@ def clean_root(
     dry_run: bool = False,
     yes: Annotated[bool, cyclopts.Parameter(name=["--yes", "-y"])] = False,
 ) -> int:
-    """Remove every component, action, scenario, run and scratch file, once development has settled.
+    """Remove every scenario, component, action, run and scratch file, once development has settled.
 
     This can't be undone. Everything in the root's scratch/ goes. In its other folders, anything
     that isn't verifiably otter-dev's is kept and listed, as is a run without an end that started
@@ -241,6 +250,7 @@ def clean_root(
 @runs_app.command(name="list")
 def list_runs(
     *,
+    scenario: str | None = None,
     component: str | None = None,
     status: list[RunStatus] | None = None,
     last: int | None = None,
@@ -249,14 +259,16 @@ def list_runs(
 
     Parameters
     ----------
+    scenario
+        Only runs of scenarios whose name contains this text.
     component
-        Only runs whose component's import path contains this text.
+        Only runs with a component whose import path contains this text.
     status
         Only runs with this status; repeat to allow several.
     last
         Only the newest N runs.
     """
-    found = find_runs(_root().runs, status=status, component=component)
+    found = find_runs(_root().runs, status=status, scenario=scenario, component=component)
     shown = found[:last] if last is not None else found
     for each in shown:
         print(_describe(each))
@@ -269,6 +281,7 @@ def clean(
     *,
     older_than: str | None = None,
     keep: int | None = None,
+    scenario: str | None = None,
     component: str | None = None,
     status: list[RunStatus] | None = None,
     all_runs: Annotated[bool, cyclopts.Parameter(name="--all")] = False,
@@ -287,8 +300,10 @@ def clean(
         Only runs that started longer ago than this, e.g. 30m, 12h, 7d or 2w.
     keep
         Keep the newest N runs (of those the other filters allow).
+    scenario
+        Only runs of scenarios whose name contains this text.
     component
-        Only runs whose component's import path contains this text.
+        Only runs with a component whose import path contains this text.
     status
         Only runs with this status; repeat to allow several.
     all_runs
@@ -304,7 +319,7 @@ def clean(
         raise InvalidInput("--keep must be 0 or more")
     age = parse_age(older_than) if older_than is not None else None
     now = datetime.now(UTC)
-    candidates = select_runs(find_runs(_root().runs, status=status, component=component), now=now, older_than=age, keep=keep)
+    candidates = select_runs(find_runs(_root().runs, status=status, scenario=scenario, component=component), now=now, older_than=age, keep=keep)
     selected = [each for each in candidates if not each.may_be_running(now)]
     for each in candidates:
         if each.may_be_running(now):
@@ -339,9 +354,12 @@ def _remove(paths: list[Path], what: str, remove: Callable[[], None], *, dry_run
 
 
 def _describe(found: StoredRun) -> str:
+    name = found.started.scenario or "-"
+    replaced = " ".join(f"{id}={file}" for id, file in found.started.set.items())
+    actions = len(found.scenario.actions) if found.scenario is not None else "-"
     return (
-        f"{found.started.started_at:%Y-%m-%d %H:%M:%S}  {found.status:<11}  {found.component or '-':<48}  "
-        f"{found.actions:>2} actions  {found.lines:>5} lines  {display_path(found.path)}"
+        f"{found.started.started_at:%Y-%m-%d %H:%M:%S}  {found.status:<11}  {f'{name} {replaced}'.strip():<40}  "
+        f"{actions:>2} actions  {found.lines:>5} lines  {display_path(found.path)}"
     )
 
 

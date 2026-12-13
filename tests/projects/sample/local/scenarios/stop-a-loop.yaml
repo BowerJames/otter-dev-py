@@ -1,0 +1,6 @@
+components:
+  loop: !ref loop
+  abort: !component {factory: asyncio:Event}
+actions:
+  - {target: loop, action: run-loop}
+  - {target: abort, call: is_set}

@@ -1,2 +1,2 @@
-method: get
+call: get
 args: [a]

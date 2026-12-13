@@ -8,13 +8,13 @@ from typing import Any
 
 import pytest
 
-from support import Otter, lines, run_files
+from support import Otter, lines, run_files, run_id, scenario, write
 
 
-def recorded_run(project: Path, otter: Otter, *argv: str) -> Path:
-    """Run `otter-dev run ARGV...` and return its run file."""
+def recorded_run(project: Path, otter: Otter, component: str, *actions: str) -> Path:
+    """Run a scenario with this component and these actions, and return its run file."""
     before = set(run_files(project))
-    otter("run", *argv)
+    otter("run", scenario(project, component, *actions))
     (path,) = set(run_files(project)) - before
     return path
 
@@ -22,10 +22,6 @@ def recorded_run(project: Path, otter: Otter, *argv: str) -> Path:
 def new_run(project: Path, *before: Path) -> list[dict[str, Any]]:
     (path,) = set(run_files(project)) - set(before)
     return lines(path)
-
-
-def starting_conditions(recorded: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [line for line in recorded if line["kind"] in {"component", "action"}]
 
 
 def rewrite(path: Path, recorded: list[dict[str, Any]]) -> None:
@@ -40,9 +36,9 @@ def forget_the_inputs(project: Path) -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["counter", "-s", "mixed", "-a", "tick-twice"],  # a scenario, and a component in an action
-        ["pair", "-a", "totals"],  # nested components
-        ["greeter", "-a", "greet"],  # positional arguments
+        ["counter", "add-five", "absorb", "{target: it, call: count_to, args: [2]}", "tick-twice"],  # a component in an action
+        ["pair", "totals"],  # nested components
+        ["greeter", "greet"],  # positional arguments
         ["counter"],  # no actions
     ],
 )
@@ -50,45 +46,45 @@ def test_a_rerun_needs_only_the_run_file(project: Path, otter: Otter, argv: list
     first = recorded_run(project, otter, *argv)
     text = first.read_text()
     forget_the_inputs(project)
-    result = otter("rerun", first.stem)
+    result = otter("rerun", run_id(first))
     assert result.code == 0, result.err
     again = new_run(project, first)
-    assert starting_conditions(again) == starting_conditions(lines(first))
+    assert again[1] == lines(first)[1] and again[0]["scenario"] == "made"
     observed = [line for line in lines(first) if line["kind"] in {"item", "result"}]
     assert result.values == [line["value"] for line in observed if line["value"] is not None]
-    assert again[0]["id"] != first.stem and first.read_text() == text
+    assert again[0]["id"] != run_id(first) and first.read_text() == text
 
 
 def test_a_rerun_uses_the_code_as_it_is_now(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
-    first = recorded_run(project, otter, "counter", "-a", "fail")
-    result = otter("rerun", first.stem)
+    first = recorded_run(project, otter, "counter", "fail")
+    result = otter("rerun", run_id(first))
     assert result.code == 1 and "error in action 1: ValueError: boom" in result.err
-    assert "[action 1: fail]" in result.err
+    assert "[action 1: it.fail]" in result.err
 
     def fixed(self: object, message: str) -> str:
         return f"no {message}"
 
     monkeypatch.setattr(sys.modules["sample_things"].Counter, "fail", fixed)
-    assert otter("rerun", first.stem).values == ["no boom"]
+    assert otter("rerun", run_id(first)).values == ["no boom"]
 
 
 def test_a_rerun_can_be_rerun(project: Path, otter: Otter) -> None:
-    first = recorded_run(project, otter, "counter", "-s", "mixed")
-    assert otter("rerun", first.stem).code == 0
+    first = recorded_run(project, otter, "counter", "add-five", "absorb")
+    assert otter("rerun", run_id(first)).code == 0
     second = new_run(project, first)
-    assert otter("rerun", second[0]["id"], "--json").values[1:6] == second[1:6]
+    assert otter("rerun", second[0]["id"], "--json").values[1] == second[1] == lines(first)[1]
 
 
 def test_secrets_are_read_again_and_env_is_not(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SAMPLE_BASE_URL", "https://one.test")
     monkeypatch.setenv("SAMPLE_API_KEY", "key-1234567890")
-    first = recorded_run(project, otter, "client", "-a", "describe")
+    first = recorded_run(project, otter, "client", "describe")
     monkeypatch.setenv("SAMPLE_BASE_URL", "https://two.test")
     monkeypatch.setenv("SAMPLE_API_KEY", "other")
-    assert otter("rerun", first.stem).values == [{"base_url": "https://one.test", "key_length": 5}]
-    assert new_run(project, first)[1]["config"]["api_key"] == {"!secret": "SAMPLE_API_KEY"}
+    assert otter("rerun", run_id(first)).values == [{"base_url": "https://one.test", "key_length": 5}]
+    assert new_run(project, first)[1]["components"]["it"]["!component"]["config"]["api_key"] == {"!secret": "SAMPLE_API_KEY"}
     monkeypatch.delenv("SAMPLE_API_KEY")
-    result = otter("rerun", first.stem)
+    result = otter("rerun", run_id(first))
     assert result.code == 2 and "environment variable SAMPLE_API_KEY is not set" in result.err
 
 
@@ -96,57 +92,55 @@ def test_the_start_of_an_id_is_enough_if_one_run_has_it(project: Path, otter: Ot
     ids = ["aaaa1111-0000-4000-8000-000000000000", "aaaa2222-0000-4000-8000-000000000000"]
     given = iter(ids)
     monkeypatch.setattr("otter_dev.runs.uuid.uuid4", lambda: next(given))
-    otter("run", "counter", "-a", "add-five")
-    otter("run", "counter", "-a", "total")
+    otter("run", scenario(project, "counter", "add-five"))
+    otter("run", scenario(project, "counter", "total"))
     monkeypatch.undo()
     monkeypatch.chdir(project)
     result = otter("rerun", "aaaa")
     assert result.code == 2 and f"'aaaa' is the start of 2 runs' ids: {ids[0]}, {ids[1]}" in result.err
     assert otter("rerun", "AAAA2").values == [10]
+    assert otter("rerun", "aaaa2222").values == [10]  # as in the file's name
+    assert otter("rerun", "aaaa2222-1").code == 2
 
 
 @pytest.mark.parametrize("run_id", ["nope", "", "*", "../runs"])
 def test_unknown_ids_exit_2(project: Path, otter: Otter, run_id: str) -> None:
-    first = recorded_run(project, otter, "counter", "-a", "total")
+    first = recorded_run(project, otter, "counter", "total")
     result = otter("rerun", run_id)
     assert result.code == 2 and f"no run {run_id!r} in local/runs" in result.err
     assert run_files(project) == [first]
 
 
-def test_a_run_that_died_early_is_rerun_only_if_all_its_actions_were_recorded(project: Path, otter: Otter) -> None:
-    first = recorded_run(project, otter, "counter", "-a", "add-five", "-a", "total")
+def test_a_run_that_died_early_is_rerun_if_its_scenario_was_recorded(project: Path, otter: Otter) -> None:
+    first = recorded_run(project, otter, "counter", "add-five", "total")
     recorded = lines(first)
-    rewrite(first, recorded[:4])  # died while building: everything it started from is there
-    assert otter("rerun", first.stem).values == [15, 15]
-    for kept in (1, 2, 3):
-        rewrite(first, recorded[:kept])
-        result = otter("rerun", first.stem)
-        assert result.code == 2 and "starting conditions are incomplete" in result.err
-    first.write_text("".join(json.dumps(line) + "\n" for line in recorded[:3]) + '{"kind": "act')
-    assert otter("rerun", first.stem).code == 2
+    rewrite(first, recorded[:2])
+    assert otter("rerun", run_id(first)).values == [15, 15]
+    for text in ("", '{"kind": "scen'):
+        first.write_text(json.dumps(recorded[0]) + "\n" + text)
+        result = otter("rerun", recorded[0]["id"])
+        assert result.code == 2 and "died before its scenario was recorded" in result.err
 
 
-def test_run_files_without_a_count_of_actions_are_rerun_if_the_run_ended(project: Path, otter: Otter) -> None:
-    first = recorded_run(project, otter, "counter", "-a", "add-five", "-a", "total")
-    recorded = lines(first)
-    del recorded[0]["actions"]
-    rewrite(first, recorded)
-    assert otter("rerun", first.stem).values == [15, 15]
-    rewrite(first, recorded[:4])
-    assert otter("rerun", first.stem).code == 2
+def test_a_rerun_keeps_what_was_set(project: Path, otter: Otter) -> None:
+    assert otter("run", "count", "--set", "counter=async-counter").values[0] == 8
+    (first,) = run_files(project)
+    forget_the_inputs(project)
+    assert otter("rerun", run_id(first)).values[0] == 8
+    assert new_run(project, first)[0]["set"] == {"counter": "async-counter"}
 
 
 def test_an_action_that_no_longer_fits(project: Path, otter: Otter, monkeypatch: pytest.MonkeyPatch) -> None:
-    first = recorded_run(project, otter, "counter", "-a", "add-five", "-a", "total")
+    first = recorded_run(project, otter, "counter", "add-five", "total")
     monkeypatch.delattr(sys.modules["sample_things"].Counter, "total")
-    result = otter("rerun", first.stem)
+    result = otter("rerun", run_id(first))
     assert result.code == 2 and f"{first.name}, action 2: Counter has no 'total'" in result.err
 
 
 def test_line_separators_inside_values(project: Path, otter: Otter) -> None:
     """JSON leaves U+2028 as it is in a string; it doesn't end a line of the run file."""
     name = f"a{chr(0x2028)}b"
-    (project / "c.json").write_text(json.dumps({"component": "sample_things:greeter", "config": {"name": name}}))
-    first = recorded_run(project, otter, "c.json", "-a", "greet")
-    assert otter("rerun", first.stem).out == f'"{name} greets world!"\n'
+    write(project, "components/c.json", json.dumps({"factory": "sample_things:greeter", "config": {"name": name}}))
+    first = recorded_run(project, otter, "c", "greet")
+    assert otter("rerun", run_id(first)).out == f'"{name} greets world!"\n'
     assert otter("runs", "list", "--component", "greeter", "--status", "ok").err.strip() == "2 runs"

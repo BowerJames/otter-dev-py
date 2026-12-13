@@ -1,2 +1,2 @@
-method: fail
+call: fail
 args: {message: boom}

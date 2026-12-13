@@ -1,7 +1,7 @@
 # otter-dev
 
-A general development tool: build an instance of a project's code from a component file, call
-methods on it from action and scenario files, and record what happens in one run file. README.md is the
+A general development tool: run a scenario file, which builds parts of a project's code, wires them
+together and calls methods on them, and record what happens in one run file. README.md is the
 interface (commands, file formats, exit codes, run-file lines); keep it in step with the code.
 
 ## Commands
@@ -14,16 +14,16 @@ uv run otter-dev --help
 ```
 
 To try the tool by hand, run it in the sample project:
-`cd tests/projects/sample && uv run --project ../../.. otter-dev run counter -a add-five`.
+`cd tests/projects/sample && uv run --project ../../.. otter-dev run count`.
 Its runs land in `tests/projects/sample/local/runs/` (gitignored); remove yours with
 `otter-dev runs clean --all -y` from that folder, never `rm`. Never run `otter-dev clean` there: it
-removes the sample's checked-in components, actions, scenarios and scratch code. Try it on a copy.
+removes the sample's checked-in scenarios, components, actions and scratch code. Try it on a copy.
 
 ## Principles
 
 - **What the project says is recorded as it is.** Values, exceptions and logs aren't masked or
   filtered: keeping secrets out of them is the project's job. otter-dev's is its own `!secret` tag.
-- **Files are temporary.** Components, actions, scenarios, runs and scratch code last for one
+- **Files are temporary.** Scenarios, components, actions, runs and scratch code last for one
   piece of development; `clean` then removes them all. What a project keeps from it (tests, docs) is
   its own business. Don't add anything that only pays off for long-lived configurations.
 - **A project imports nothing from otter-dev.** No decorators, base classes, entry points or
@@ -36,18 +36,22 @@ removes the sample's checked-in components, actions, scenarios and scratch code.
   is a bug in otter-dev: exit 3. Wrap only the project's calls; never wrap otter-dev's own code.
 - **Check early, once.** Loading and plain-data checks happen before anything is recorded;
   arguments that contain components are checked against the real instances when they are built.
-- **Run files describe themselves.** Starting conditions hold resolved configs, never file names;
-  `!env` is recorded as its value, `!secret` as `{"!secret": NAME}`. Never write a secret value.
-  `rerun` depends on this: it builds a run from its file alone, so whatever a run starts from must
-  be in there.
-- **A scenario is a list of actions, nothing more.** It names no component, so it runs against any
-  that fits, and the run file holds its actions, not its name. No assertions, variables, conditions
-  or loops: that is what Python is for.
+- **A run is a scenario**: its components, how they are wired, and its actions. There is no other way
+  to say what to run, and no component is special. No assertions, variables, conditions or loops:
+  that is what Python is for.
+- **Run files describe themselves.** They hold the scenario written out in full; `!env` is recorded as
+  its value, `!secret` as `{"!secret": NAME}`. Never write a secret value. `rerun` depends on this: it
+  runs a run file's scenario alone, so whatever a run starts from must be in there. The names in the
+  `run` line (the scenario's, and the files given with `--set`) are labels: never look anything up by
+  them.
 - **Tags are otter-dev's business only.** They are resolved before the project is called and
   impose nothing on its arguments: no type is special (`!secret` is just a string that isn't
   recorded).
-- **An id means one instance in a run**, however it is reached: `!shared`, or `!ref` to the file that
-  has it. Without one, every use builds afresh. Nothing more: no scopes, lifetimes or overrides.
+- **A tag means the same everywhere.** `!component` and `!ref` always create an instance; `!id` never
+  does.
+- **Ids come only from the scenario**, so everything shared can be seen in it. Component and action
+  files can use an id but never give one, and an action file never says what it acts on. No scopes
+  or lifetimes.
 - **Commands never wait for input**, except the y/N of `clean` and `runs clean` at a terminal
   (`-y` otherwise).
 
@@ -56,15 +60,15 @@ removes the sample's checked-in components, actions, scenarios and scratch code.
 ```
 src/otter_dev/
 ├── cli.py          the commands and exit codes (Cyclopts)
-├── runner.py       a run: plan (load + check), then record, build, apply actions, close; reruns
+├── runner.py       a run: plan (load + check), then record, build, take actions, close; reruns
 ├── cleaning.py     clean: which files in the root are otter-dev's, and removing them
-├── scenarios.py    scenario files: a sequence of actions, expanded when loaded
-├── actions.py      action files; matching a method and its arguments to the built instance
-├── components.py   component files, tags, ids, importing factories, checking, building bottom-up
+├── scenarios.py    scenarios: loading one, its ids and build order, and its record
+├── actions.py      actions and their files; matching a call and its arguments to the built instance
+├── components.py   components and their files, tags, importing factories, checking, building bottom-up
 ├── files.py        reading YAML/JSON/TOML with tags; references to files
 ├── importing.py    the import path: the project first, the root's scratch/ last
 ├── logs.py         capturing what the project logs, without changing how it logs
-├── sharing.py      keeping a shared instance the same object while arguments are checked
+├── sharing.py      keeping a component used by its id the same object while arguments are checked
 ├── observe.py      observing what a call returned (awaitables, iterators, values)
 ├── signatures.py   a callable's parameters; validating arguments against type hints
 ├── values.py       values as JSON
@@ -73,14 +77,14 @@ src/otter_dev/
 ├── settings.py     the root, recording and project root from env vars and pyproject.toml
 └── errors.py       InvalidInput, ProjectRaised
 tests/
-├── projects/sample/   a plain project (no otter-dev imports) with components, actions, scenarios, scratch
+├── projects/sample/   a plain project (no otter-dev imports) with scenarios, components, actions, scratch
 ├── test_cli.py        end to end through the command, on a copy of the sample project
 ├── test_clean.py      clean
 ├── test_logs.py       what the project logs
 ├── test_rerun.py      rerun
-├── test_runs.py       runs list and clean
+├── test_runs.py       runs list and clean; run files' names
+├── test_scenarios.py  components and their ids, targets, --set, mistakes
 ├── test_scratch.py    code in the root's scratch/
-├── test_shared.py     components with an id
 └── test_units.py      files, signatures, values, observe, settings
 ```
 
@@ -94,6 +98,6 @@ Modules in one layer must not import each other.
 - Python >= 3.12, mypy strict (tests too, except tests/projects). `# type: ignore` needs an
   error code and a reason.
 - Tests run otter-dev in-process through the `otter` fixture (tests/conftest.py) on a fresh copy
-  of the sample project; add sample components and actions there rather than building configs in
-  Python. The sample project must stay free of otter-dev imports.
+  of the sample project. `scenario(project, COMPONENT, ACTION, ...)` in tests/support.py writes a
+  scenario with one component from its files; add components and actions there as needed. The sample project must stay free of otter-dev imports.
 - Async code is tested with `asyncio.run` (the tool has no pytest-asyncio dependency).

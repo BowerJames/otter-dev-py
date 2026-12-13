@@ -1,0 +1,5 @@
+components:
+  counter: !ref counter
+actions:
+  - {target: counter, action: add-five}
+  - {target: counter, call: count_to, args: [2]}

@@ -1,2 +1,1 @@
-id: log
-component: builtins:list
+factory: builtins:list

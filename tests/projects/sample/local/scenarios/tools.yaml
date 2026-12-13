@@ -1,5 +1,5 @@
+components:
+  executor: !ref executor
 actions:
-  - method: execute
-    args: {name: add, arguments: {a: 2, b: 3}}
-  - method: execute
-    args: {name: double, arguments: {n: 4}}
+  - {target: executor, call: execute, args: {name: add, arguments: {a: 2, b: 3}}}
+  - {target: executor, call: execute, args: {name: double, arguments: {n: 4}}}

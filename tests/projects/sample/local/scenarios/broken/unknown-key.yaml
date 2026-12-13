@@ -1,3 +1,0 @@
-actions:
-  - total
-  - {method: total, 1: x}

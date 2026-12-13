@@ -1,0 +1,10 @@
+{
+  "components": {
+    "left": {"!component": {"factory": "sample_things:Counter", "config": {"start": 1, "name": "left"}}},
+    "right": {"!ref": "counter"}
+  },
+  "actions": [
+    {"target": "left", "call": "absorb", "args": {"other": {"!id": "right"}}},
+    {"target": "right", "action": "total"}
+  ]
+}

@@ -1,2 +1,2 @@
-component: sample_things:Noisy
+factory: sample_things:Noisy
 config: {configure: true}

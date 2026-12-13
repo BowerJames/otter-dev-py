@@ -1,2 +1,2 @@
-component: sample_things:greeter
+factory: sample_things:greeter
 config: {name: otter}

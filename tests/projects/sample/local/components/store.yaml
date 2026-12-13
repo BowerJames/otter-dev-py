@@ -1,2 +1,2 @@
-component: builtins:dict
+factory: builtins:dict
 config: {a: 1, b: 2}
