@@ -381,3 +381,7 @@ Everything in `scratch/` goes, so don't keep other files there. In the other fol
 are verifiably otter-dev's are removed. Anything else is kept and listed with the reason: a file that
 doesn't read as what its folder holds (including one with a syntax error or an unknown key), or a run
 that may still be going. Symlinks are kept everywhere.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).

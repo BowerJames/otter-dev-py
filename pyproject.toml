@@ -3,6 +3,8 @@ name = "otter-dev"
 version = "0.1.0"
 description = "Run scenarios: build components from config files, act on them, and record what happens."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "cyclopts>=5.7",
